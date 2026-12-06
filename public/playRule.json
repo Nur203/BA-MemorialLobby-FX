@@ -1,0 +1,89 @@
+{
+  "default": {
+    "home": {
+      "main": [
+        {
+          "name": "Start_Idle_01",
+          "slot": 0,
+          "loop": false,
+          "effect": {
+            "fadeIn": {
+              "duration": 0.6
+            }
+          }
+        },
+        { "name": "Idle_01", "slot": 0, "loop": true },
+        { "name": "Idle_floral_B", "slot": 4, "loop": true },
+        { "name": "Idle_floral_F", "slot": 5, "loop": true }
+      ]
+    },
+    "idle_r": {
+      "main": [{ "name": "Idle_01_R", "slot": 3, "loop": false }]
+    },
+    "pat": {
+      "main": [
+        { "name": "Pat_01_M", "slot": 2, "loop": false },
+        { "name": "Pat_02_M", "slot": 2, "loop": true }
+      ],
+      "after": [
+        { "name": "PatEnd_01_M", "slot": 2, "loop": false },
+        { "name": "None", "slot": 2 }
+      ]
+    },
+    "pat2": {
+      "main": [
+        { "name": "Pat2_01_M", "slot": 2, "loop": false },
+        { "name": "Pat2_02_M", "slot": 2, "loop": true }
+      ],
+      "after": [
+        { "name": "PatEnd2_01_M", "slot": 2, "loop": false },
+        { "name": "None", "slot": 2 }
+      ]
+    },
+    "look": {
+      "main": [{ "name": "Look_01_M", "slot": 2, "loop": true }],
+      "after": [
+        { "name": "LookEnd_01_M", "slot": 2, "loop": false },
+        { "name": "None", "slot": 2 }
+      ]
+    }
+  },
+  "-1": {
+    "home": {
+      "main": [
+        {
+          "name": "Start_Idle_01",
+          "slot": 0,
+          "loop": false,
+          "effect": {
+            "fadeIn": {
+              "duration": 0.5
+            }
+          }
+        },
+        { "name": "Idle_01", "slot": 0, "loop": true }
+      ]
+    },
+    "pat": {
+      "main": [
+        { "name": "Pat_01_M", "slot": 2, "loop": false },
+        { "name": "Pat_02_M", "slot": 2, "loop": true }
+      ],
+      "after": [
+        { "name": "PatEnd_01_M", "slot": 2, "loop": false },
+        { "name": "None", "slot": 2 }
+      ]
+    },
+    "look": {
+      "main": [{ "name": "Look_01_M", "slot": 2, "loop": false }],
+      "after": [
+        { "name": "LookEnd_01_M", "slot": 2, "loop": false },
+        { "name": "None", "slot": 2 }
+      ]
+    },
+    "chin": {
+      "main": [],
+      "after": []
+    }
+  }
+}
