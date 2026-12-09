@@ -1,14 +1,14 @@
 {
   "default": {
-    "sid": "CH0379",
-    "resourceId": "CH0379",
-    "bgm": "Track_265.ogg",
+    "sid": "CH0340",
+    "resourceId": "CH0340",
+    "bgm": "Track_263.ogg",
     "postProcessFiles": [
-      "./effects/CH0379/LiftGammaGain.json",
-      "./effects/CH0379/ColorAdjustments.json",
-      "./effects/CH0379/ChromaticAberration.json",
-      "./effects/CH0379/DepthOfField.json",
-      "./effects/CH0379/PaniniProjection.json"
+      "./effects/CH0340/LiftGammaGain.json",
+      "./effects/CH0340/ColorAdjustments.json",
+      "./effects/CH0340/ChromaticAberration.json",
+      "./effects/CH0340/DepthOfField.json",
+      "./effects/CH0340/PaniniProjection.json"
     ],
     "maskCameraTrack": {
       "beforeZoom": {
@@ -18,7 +18,7 @@
         "zoomMultiplier": 1
       },
       "duringZoom": {
-        "pan": true,
+        "pan": false,
         "zoom": true,
         "absoluteZoom": false,
         "zoomMultiplier": 1
@@ -30,41 +30,41 @@
         "zoomMultiplier": 1
       }
     },
+    "slotOverrides": {
+      "fx*": 1
+    },
     "cameraBone": "All_Layer",
-    "panBone": "PC",
+    "panBone": "All_Layer_move",
     "scale": 1,
     "bones": {
-      "pat1": {
-        "hitbox": "Touch_Point",
-        "control": "Touch_Point_Rot"
-      },
+      "pat1": "Touch_Point",
       "pat2": {
-        "hitbox": "Hair_rot_1",
-        "control": "Touch_Point_Rot"
+        "hitbox": "bone3",
+        "control": "Touch_Point"
       },
-      "look": "Touch_Eye_Key",
-      "talk": "Spine_02"
+      "look": "Touch_Eye",
+      "talk": "spine_2_pos"
     },
     "pat1Bounds": [
-      0.0913,
-      0.0617,
-      0.0109,
-      -0.0132,
-      -1.1042
+      0.0782,
+      0.0348,
+      0.0042,
+      0.0016,
+      0.312
     ],
     "pat2Bounds": [
-      0.1006,
-      0.0893,
-      -0.0094,
-      -0.0179,
-      -1.1037
+      0.0772,
+      0.0467,
+      0.0046,
+      0.0187,
+      0.3058
     ],
     "talkBounds": [
-      0.1169,
-      0.3949,
-      0.1172,
-      -0.0129,
-      -1.2341
+      0.0938,
+      0.2344,
+      0.0146,
+      -0.0101,
+      0.5162
     ]
   }
 }

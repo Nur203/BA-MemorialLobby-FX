@@ -87,9 +87,6 @@ export const createWebGLBokehRenderer = (glCtx) => {
   const MAX_PARTICLES = 128;
   const FLOATS_PER_VERTEX = 12;
   const vertexData = new Float32Array(MAX_PARTICLES * 6 * FLOATS_PER_VERTEX);
-  glCtx.bindBuffer(glCtx.ARRAY_BUFFER, buffer);
-  glCtx.bufferData(glCtx.ARRAY_BUFFER, vertexData.byteLength, glCtx.DYNAMIC_DRAW);
-  glCtx.bindBuffer(glCtx.ARRAY_BUFFER, null);
   let vertexCount = 0;
 
   return {
@@ -119,40 +116,41 @@ export const createWebGLBokehRenderer = (glCtx) => {
       const y1 = 1 - ((cy + radius) / canvasH) * 2;
       const gradVal = isGradient ? 1.0 : 0.0;
 
+      const corners = [
+        [x0, y0, -1, -1],
+        [x1, y0, 1, -1],
+        [x0, y1, -1, 1],
+        [x0, y1, -1, 1],
+        [x1, y0, 1, -1],
+        [x1, y1, 1, 1],
+      ];
+
       let offset = vertexCount * FLOATS_PER_VERTEX;
-      vertexData[offset++] = x0; vertexData[offset++] = y0; vertexData[offset++] = -1; vertexData[offset++] = -1;
-      vertexData[offset++] = r; vertexData[offset++] = g; vertexData[offset++] = b; vertexData[offset++] = a;
-      vertexData[offset++] = softness; vertexData[offset++] = gradVal; vertexData[offset++] = ringCenter; vertexData[offset++] = ringFalloff;
-
-      vertexData[offset++] = x1; vertexData[offset++] = y0; vertexData[offset++] = 1; vertexData[offset++] = -1;
-      vertexData[offset++] = r; vertexData[offset++] = g; vertexData[offset++] = b; vertexData[offset++] = a;
-      vertexData[offset++] = softness; vertexData[offset++] = gradVal; vertexData[offset++] = ringCenter; vertexData[offset++] = ringFalloff;
-
-      vertexData[offset++] = x0; vertexData[offset++] = y1; vertexData[offset++] = -1; vertexData[offset++] = 1;
-      vertexData[offset++] = r; vertexData[offset++] = g; vertexData[offset++] = b; vertexData[offset++] = a;
-      vertexData[offset++] = softness; vertexData[offset++] = gradVal; vertexData[offset++] = ringCenter; vertexData[offset++] = ringFalloff;
-
-      vertexData[offset++] = x0; vertexData[offset++] = y1; vertexData[offset++] = -1; vertexData[offset++] = 1;
-      vertexData[offset++] = r; vertexData[offset++] = g; vertexData[offset++] = b; vertexData[offset++] = a;
-      vertexData[offset++] = softness; vertexData[offset++] = gradVal; vertexData[offset++] = ringCenter; vertexData[offset++] = ringFalloff;
-
-      vertexData[offset++] = x1; vertexData[offset++] = y0; vertexData[offset++] = 1; vertexData[offset++] = -1;
-      vertexData[offset++] = r; vertexData[offset++] = g; vertexData[offset++] = b; vertexData[offset++] = a;
-      vertexData[offset++] = softness; vertexData[offset++] = gradVal; vertexData[offset++] = ringCenter; vertexData[offset++] = ringFalloff;
-
-      vertexData[offset++] = x1; vertexData[offset++] = y1; vertexData[offset++] = 1; vertexData[offset++] = 1;
-      vertexData[offset++] = r; vertexData[offset++] = g; vertexData[offset++] = b; vertexData[offset++] = a;
-      vertexData[offset++] = softness; vertexData[offset++] = gradVal; vertexData[offset++] = ringCenter; vertexData[offset++] = ringFalloff;
+      for (let i = 0; i < 6; i++) {
+        const c = corners[i];
+        vertexData[offset++] = c[0];
+        vertexData[offset++] = c[1];
+        vertexData[offset++] = c[2];
+        vertexData[offset++] = c[3];
+        vertexData[offset++] = r;
+        vertexData[offset++] = g;
+        vertexData[offset++] = b;
+        vertexData[offset++] = a;
+        vertexData[offset++] = softness;
+        vertexData[offset++] = gradVal;
+        vertexData[offset++] = ringCenter;
+        vertexData[offset++] = ringFalloff;
+      }
       vertexCount += 6;
     },
     flush() {
       if (vertexCount === 0) return;
       glCtx.useProgram(program);
       glCtx.bindBuffer(glCtx.ARRAY_BUFFER, buffer);
-      glCtx.bufferSubData(
+      glCtx.bufferData(
         glCtx.ARRAY_BUFFER,
-        0,
         vertexData.subarray(0, vertexCount * FLOATS_PER_VERTEX),
+        glCtx.DYNAMIC_DRAW,
       );
 
       const stride = FLOATS_PER_VERTEX * 4;

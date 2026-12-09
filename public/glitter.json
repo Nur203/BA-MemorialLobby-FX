@@ -2,8 +2,8 @@
   "default": {
     "seed": 79099,
     "timeline": {
-      "zoomStart": 7.58,
-      "zoomEnd": 15.19
+      "zoomStart": 12.69,
+      "zoomEnd": 17.01
     },
     "masks": {
       "beforeZoom": "./masks/default/glitter_beforeZoom.png",
@@ -31,7 +31,7 @@
       },
       "afterZoom": {
         "enabled": true,
-        "count": 90,
+        "count": 42,
         "minSize": 1,
         "maxSize": 2.4,
         "opacity": 0.7,

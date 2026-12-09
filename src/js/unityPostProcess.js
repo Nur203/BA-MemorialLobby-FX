@@ -104,8 +104,7 @@ void main(void) {
 
   vec4 texel;
   if (uUseCA == 1 && uCAIntensity > 0.0001) {
-    vec2 coords = uv * 2.0 - 1.0;
-    vec2 dir = coords * dot(coords, coords) * uCAIntensity * 0.012;
+    vec2 dir = (uv - 0.5) * uCAIntensity * 0.025;
     vec2 uvR = uv - dir;
     vec2 uvB = uv + dir;
     float r = applyDOF(uvR).r;
@@ -235,8 +234,7 @@ void main(void) {
 
   vec4 texel;
   if (uUseCA == 1 && uCAIntensity > 0.0001) {
-    vec2 coords = uv * 2.0 - 1.0;
-    vec2 dir = coords * dot(coords, coords) * uCAIntensity * 0.012;
+    vec2 dir = (uv - 0.5) * uCAIntensity * 0.025;
     vec2 uvR = uv - dir;
     vec2 uvB = uv + dir;
     float r = applyDOF(uvR).r;
@@ -269,9 +267,7 @@ void main(void) {
 
 const readProp = (propObj, fallback) => {
   if (!propObj || propObj.m_OverrideState === 0) return fallback;
-  return propObj.m_Value !== undefined && propObj.m_Value !== null
-    ? propObj.m_Value
-    : fallback;
+  return propObj.m_Value !== undefined ? propObj.m_Value : fallback;
 };
 
 function isWebGL2Context(gl) {
@@ -283,9 +279,6 @@ function isWebGL2Context(gl) {
 
 function compileShader(gl, type, source) {
   const shader = gl.createShader(type);
-  if (!shader) {
-    throw new Error("Failed to create post-process shader");
-  }
   gl.shaderSource(shader, source);
   gl.compileShader(shader);
   if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
@@ -298,19 +291,8 @@ function compileShader(gl, type, source) {
 
 function createProgram(gl, vsSource, fsSource) {
   const vs = compileShader(gl, gl.VERTEX_SHADER, vsSource);
-  let fs;
-  try {
-    fs = compileShader(gl, gl.FRAGMENT_SHADER, fsSource);
-  } catch (err) {
-    gl.deleteShader(vs);
-    throw err;
-  }
+  const fs = compileShader(gl, gl.FRAGMENT_SHADER, fsSource);
   const program = gl.createProgram();
-  if (!program) {
-    gl.deleteShader(vs);
-    gl.deleteShader(fs);
-    throw new Error("Failed to create post-process program");
-  }
   gl.attachShader(program, vs);
   gl.attachShader(program, fs);
   gl.linkProgram(program);
@@ -335,7 +317,6 @@ export async function createUnityPostProcessController(
   const rawConfigs = await Promise.all(
     jsonUrls.map((url) => loadJsonCached(url).catch(() => null)),
   );
-  if (gl.isContextLost?.()) return null;
 
   const byName = {};
   rawConfigs.forEach((cfg) => {
@@ -365,27 +346,49 @@ export async function createUnityPostProcessController(
   const dofRadius = readProp(dof?.gaussianMaxRadius, 0);
 
   const isWebGL2 = isWebGL2Context(gl);
-  const msaaSamples = isWebGL2
-    ? Math.min(2, gl.getParameter(gl.MAX_SAMPLES) || 0)
-    : 0;
-  const useMsaa = isWebGL2 && msaaSamples > 1;
-  let program = null;
-  let posLoc = -1;
-  let uniforms = null;
-  let vbo = null;
-  let fbo = null;
-  let msaaFbo = null;
-  let msaaColorRb = null;
-  let texture = null;
-  let targetWidth = 0;
-  let targetHeight = 0;
+  const program = createProgram(
+    gl,
+    isWebGL2 ? VERTEX_SRC_WEBGL2 : VERTEX_SRC_WEBGL1,
+    isWebGL2 ? FRAGMENT_SRC_WEBGL2 : FRAGMENT_SRC_WEBGL1,
+  );
 
+  const posLoc = gl.getAttribLocation(program, "aPosition");
+  const uniforms = {
+    uTexture: gl.getUniformLocation(program, "uTexture"),
+    uTexelSize: gl.getUniformLocation(program, "uTexelSize"),
+    uUseLGG: gl.getUniformLocation(program, "uUseLGG"),
+    uLift: gl.getUniformLocation(program, "uLift"),
+    uGamma: gl.getUniformLocation(program, "uGamma"),
+    uGain: gl.getUniformLocation(program, "uGain"),
+    uUseColorAdj: gl.getUniformLocation(program, "uUseColorAdj"),
+    uPostExposure: gl.getUniformLocation(program, "uPostExposure"),
+    uContrast: gl.getUniformLocation(program, "uContrast"),
+    uColorFilter: gl.getUniformLocation(program, "uColorFilter"),
+    uSaturation: gl.getUniformLocation(program, "uSaturation"),
+    uUseCA: gl.getUniformLocation(program, "uUseCA"),
+    uCAIntensity: gl.getUniformLocation(program, "uCAIntensity"),
+    uUseDOF: gl.getUniformLocation(program, "uUseDOF"),
+    uDOFRadius: gl.getUniformLocation(program, "uDOFRadius"),
+    uUsePanini: gl.getUniformLocation(program, "uUsePanini"),
+    uPaniniDistance: gl.getUniformLocation(program, "uPaniniDistance"),
+    uPaniniCrop: gl.getUniformLocation(program, "uPaniniCrop"),
+  };
+
+  const quadVertices = new Float32Array([
+    -1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1,
+  ]);
+  const vbo = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  gl.bufferData(gl.ARRAY_BUFFER, quadVertices, gl.STATIC_DRAW);
+
+  const fbo = gl.createFramebuffer();
+  const texture = gl.createTexture();
+
+  let targetWidth = 1;
+  let targetHeight = 1;
   const resize = (nextW, nextH) => {
-    const w = Math.max(1, Math.round(Number(nextW) || 1));
-    const h = Math.max(1, Math.round(Number(nextH) || 1));
-    if (w === targetWidth && h === targetHeight) return;
-    targetWidth = w;
-    targetHeight = h;
+    targetWidth = Math.max(1, Math.round(nextW));
+    targetHeight = Math.max(1, Math.round(nextH));
 
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.texImage2D(
@@ -412,77 +415,58 @@ export async function createUnityPostProcessController(
       texture,
       0,
     );
-    if (useMsaa) {
-      gl.bindFramebuffer(gl.FRAMEBUFFER, msaaFbo);
-      gl.bindRenderbuffer(gl.RENDERBUFFER, msaaColorRb);
-      gl.renderbufferStorageMultisample(
-        gl.RENDERBUFFER,
-        msaaSamples,
-        gl.RGBA8,
-        targetWidth,
-        targetHeight,
-      );
-      gl.framebufferRenderbuffer(
-        gl.FRAMEBUFFER,
-        gl.COLOR_ATTACHMENT0,
-        gl.RENDERBUFFER,
-        msaaColorRb,
-      );
-      gl.bindRenderbuffer(gl.RENDERBUFFER, null);
-    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.bindTexture(gl.TEXTURE_2D, null);
-    gl.useProgram(program);
-    gl.uniform2f(uniforms.uTexelSize, 1 / targetWidth, 1 / targetHeight);
-    gl.useProgram(null);
   };
 
-  try {
-    program = createProgram(
-      gl,
-      isWebGL2 ? VERTEX_SRC_WEBGL2 : VERTEX_SRC_WEBGL1,
-      isWebGL2 ? FRAGMENT_SRC_WEBGL2 : FRAGMENT_SRC_WEBGL1,
-    );
+  resize(width, height);
 
-    posLoc = gl.getAttribLocation(program, "aPosition");
-    uniforms = {
-      uTexture: gl.getUniformLocation(program, "uTexture"),
-      uTexelSize: gl.getUniformLocation(program, "uTexelSize"),
-      uUseLGG: gl.getUniformLocation(program, "uUseLGG"),
-      uLift: gl.getUniformLocation(program, "uLift"),
-      uGamma: gl.getUniformLocation(program, "uGamma"),
-      uGain: gl.getUniformLocation(program, "uGain"),
-      uUseColorAdj: gl.getUniformLocation(program, "uUseColorAdj"),
-      uPostExposure: gl.getUniformLocation(program, "uPostExposure"),
-      uContrast: gl.getUniformLocation(program, "uContrast"),
-      uColorFilter: gl.getUniformLocation(program, "uColorFilter"),
-      uSaturation: gl.getUniformLocation(program, "uSaturation"),
-      uUseCA: gl.getUniformLocation(program, "uUseCA"),
-      uCAIntensity: gl.getUniformLocation(program, "uCAIntensity"),
-      uUseDOF: gl.getUniformLocation(program, "uUseDOF"),
-      uDOFRadius: gl.getUniformLocation(program, "uDOFRadius"),
-      uUsePanini: gl.getUniformLocation(program, "uUsePanini"),
-      uPaniniDistance: gl.getUniformLocation(program, "uPaniniDistance"),
-      uPaniniCrop: gl.getUniformLocation(program, "uPaniniCrop"),
+  let currentPostExposure = 0.0;
+  let currentDofRadius = 0.0;
+  let introAnimFrame = null;
+
+  const playStartIntro = (durationMs = 1400) => {
+    cancelAnimationFrame(introAnimFrame);
+    const startTime = performance.now();
+    const peakExposure = Math.min(initialExposure, 3.2);
+    const peakBlur = dofRadius * 4.0;
+
+    const tick = (now) => {
+      const t = Math.min((now - startTime) / durationMs, 1);
+      const easeOut = Math.pow(1 - t, 2.5);
+      currentPostExposure = peakExposure * easeOut;
+      currentDofRadius = peakBlur * easeOut;
+      if (t < 1) {
+        introAnimFrame = requestAnimationFrame(tick);
+      } else {
+        currentPostExposure = 0;
+        currentDofRadius = 0;
+      }
     };
+    introAnimFrame = requestAnimationFrame(tick);
+  };
 
-    const quadVertices = new Float32Array([
-      -1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1,
-    ]);
-    vbo = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-    gl.bufferData(gl.ARRAY_BUFFER, quadVertices, gl.STATIC_DRAW);
+  const bindSceneTarget = () => {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.viewport(0, 0, targetWidth, targetHeight);
+  };
 
-    fbo = gl.createFramebuffer();
-    if (useMsaa) {
-      msaaFbo = gl.createFramebuffer();
-      msaaColorRb = gl.createRenderbuffer();
-    }
-    texture = gl.createTexture();
+  const renderToScreen = () => {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, targetWidth, targetHeight);
+    gl.disable(gl.BLEND);
 
-    resize(width, height);
     gl.useProgram(program);
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    gl.enableVertexAttribArray(posLoc);
+    gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 8, 0);
+
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.uniform1i(uniforms.uTexture, 0);
+    gl.uniform2f(uniforms.uTexelSize, 1 / targetWidth, 1 / targetHeight);
+
+    gl.uniform1i(uniforms.uUseLGG, lgg ? 1 : 0);
     gl.uniform4f(
       uniforms.uLift,
       Number(liftVal.x ?? 1),
@@ -504,6 +488,9 @@ export async function createUnityPostProcessController(
       Number(gainVal.z ?? 1),
       Number(gainVal.w ?? 0),
     );
+
+    gl.uniform1i(uniforms.uUseColorAdj, colorAdj ? 1 : 0);
+    gl.uniform1f(uniforms.uPostExposure, Number(currentPostExposure ?? 0));
     gl.uniform1f(uniforms.uContrast, Number(contrastVal ?? 0));
     gl.uniform3f(
       uniforms.uColorFilter,
@@ -512,181 +499,27 @@ export async function createUnityPostProcessController(
       Number(colorFilterVal.b ?? 1),
     );
     gl.uniform1f(uniforms.uSaturation, Number(saturationVal ?? 0));
+
+    gl.uniform1i(uniforms.uUseCA, ca ? 1 : 0);
     gl.uniform1f(uniforms.uCAIntensity, Number(caIntensity ?? 0));
+
+    gl.uniform1i(uniforms.uUseDOF, dof ? 1 : 0);
+    gl.uniform1f(uniforms.uDOFRadius, Number(currentDofRadius ?? 0));
+
+    gl.uniform1i(uniforms.uUsePanini, panini ? 1 : 0);
     gl.uniform1f(uniforms.uPaniniDistance, Number(paniniDist ?? 0));
     gl.uniform1f(uniforms.uPaniniCrop, Number(paniniCrop ?? 0));
-    gl.useProgram(null);
-  } catch (err) {
-    console.warn("[postProcess]", err);
-    if (texture) gl.deleteTexture(texture);
-    if (msaaColorRb) gl.deleteRenderbuffer(msaaColorRb);
-    if (msaaFbo) gl.deleteFramebuffer(msaaFbo);
-    if (fbo) gl.deleteFramebuffer(fbo);
-    if (vbo) gl.deleteBuffer(vbo);
-    if (program) gl.deleteProgram(program);
-    return null;
-  }
-
-  let currentPostExposure = 0.0;
-  let currentDofRadius = 0.0;
-  let introAnimFrame = null;
-  let destroyed = false;
-  let introPaused = false;
-  let introStartTime = 0;
-  let introDurationMs = 1400;
-  let introPeakExposure = 0;
-  let introPeakBlur = 0;
-  let introPausedAt = 0;
-
-  const effectToggles = {
-    chromaticAberration: true,
-    colorAdjustments: true,
-    depthOfField: true,
-    liftGammaGain: true,
-    paniniProjection: true,
-  };
-
-  const syncToggleUniforms = () => {
-    if (destroyed) return;
-    gl.useProgram(program);
-    gl.uniform1i(uniforms.uUseLGG, lgg && effectToggles.liftGammaGain ? 1 : 0);
-    gl.uniform1i(
-      uniforms.uUseColorAdj,
-      colorAdj && effectToggles.colorAdjustments ? 1 : 0,
-    );
-    gl.uniform1i(uniforms.uUseCA, ca && effectToggles.chromaticAberration ? 1 : 0);
-    gl.uniform1i(uniforms.uUseDOF, dof && effectToggles.depthOfField ? 1 : 0);
-    gl.uniform1i(
-      uniforms.uUsePanini,
-      panini && effectToggles.paniniProjection ? 1 : 0,
-    );
-    gl.useProgram(null);
-  };
-  syncToggleUniforms();
-
-  const setEffectToggles = (toggles = {}) => {
-    if (!toggles || typeof toggles !== "object") return;
-    for (const k of Object.keys(effectToggles)) {
-      if (toggles[k] !== undefined) effectToggles[k] = Boolean(toggles[k]);
-    }
-    syncToggleUniforms();
-  };
-
-  const stepIntro = (now) => {
-    if (destroyed || introPaused) {
-      introAnimFrame = null;
-      return;
-    }
-    const t = Math.min(1, Math.max(0, (now - introStartTime) / introDurationMs));
-    const easeOut = Math.pow(1 - t, 2.5);
-    currentPostExposure = introPeakExposure * easeOut;
-    currentDofRadius = introPeakBlur * easeOut;
-    if (t < 1) {
-      introAnimFrame = requestAnimationFrame(stepIntro);
-    } else {
-      introAnimFrame = null;
-      currentPostExposure = 0;
-      currentDofRadius = 0;
-    }
-  };
-
-  const playStartIntro = (durationMs = 1400) => {
-    cancelAnimationFrame(introAnimFrame);
-    introAnimFrame = null;
-    introStartTime = performance.now();
-    introDurationMs = Math.max(1, durationMs);
-    introPeakExposure = Math.min(initialExposure, 3.2);
-    introPeakBlur = dofRadius * 4.0;
-    if (introPaused) {
-      introPausedAt = introStartTime;
-      currentPostExposure = introPeakExposure;
-      currentDofRadius = introPeakBlur;
-      return;
-    }
-    introPausedAt = 0;
-    introAnimFrame = requestAnimationFrame(stepIntro);
-  };
-
-  const setPaused = (paused) => {
-    const nextPaused = Boolean(paused);
-    if (nextPaused === introPaused) return;
-    introPaused = nextPaused;
-    if (introPaused) {
-      if (introAnimFrame !== null) {
-        cancelAnimationFrame(introAnimFrame);
-        introAnimFrame = null;
-        introPausedAt = performance.now();
-      }
-    } else if (introPausedAt > 0 && !destroyed) {
-      introStartTime += performance.now() - introPausedAt;
-      introPausedAt = 0;
-      introAnimFrame = requestAnimationFrame(stepIntro);
-    }
-  };
-
-  const bindSceneTarget = () => {
-    gl.bindFramebuffer(gl.FRAMEBUFFER, useMsaa ? msaaFbo : fbo);
-    gl.viewport(0, 0, targetWidth, targetHeight);
-  };
-
-  const renderToScreen = () => {
-    if (useMsaa) {
-      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, msaaFbo);
-      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, fbo);
-      gl.blitFramebuffer(
-        0,
-        0,
-        targetWidth,
-        targetHeight,
-        0,
-        0,
-        targetWidth,
-        targetHeight,
-        gl.COLOR_BUFFER_BIT,
-        gl.NEAREST,
-      );
-    }
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, targetWidth, targetHeight);
-    gl.disable(gl.BLEND);
-    if (posLoc < 0) return;
-
-    gl.useProgram(program);
-    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-    gl.enableVertexAttribArray(posLoc);
-    gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 8, 0);
-
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.uniform1f(uniforms.uPostExposure, Number(currentPostExposure ?? 0));
-    gl.uniform1f(uniforms.uDOFRadius, Number(currentDofRadius ?? 0));
 
     gl.drawArrays(gl.TRIANGLES, 0, 6);
 
     gl.disableVertexAttribArray(posLoc);
     gl.bindTexture(gl.TEXTURE_2D, null);
-    gl.bindBuffer(gl.ARRAY_BUFFER, null);
     gl.useProgram(null);
   };
 
-  const isBypassed = () =>
-    !effectToggles.chromaticAberration &&
-    !effectToggles.colorAdjustments &&
-    !effectToggles.depthOfField &&
-    !effectToggles.liftGammaGain &&
-    !effectToggles.paniniProjection &&
-    introAnimFrame === null &&
-    introPausedAt === 0;
-
   const destroy = () => {
-    if (destroyed) return;
-    destroyed = true;
     cancelAnimationFrame(introAnimFrame);
-    introAnimFrame = null;
-    introPausedAt = 0;
     gl.deleteTexture(texture);
-    if (msaaColorRb) gl.deleteRenderbuffer(msaaColorRb);
-    if (msaaFbo) gl.deleteFramebuffer(msaaFbo);
     gl.deleteFramebuffer(fbo);
     gl.deleteBuffer(vbo);
     gl.deleteProgram(program);
@@ -697,9 +530,6 @@ export async function createUnityPostProcessController(
     bindSceneTarget,
     renderToScreen,
     playStartIntro,
-    setEffectToggles,
-    setPaused,
-    isBypassed,
     destroy,
   };
 }

@@ -19,7 +19,6 @@ const props = defineProps({
   fadeOutAmount: { type: Number, default: 0 },
   maskOffset: { type: Object, default: () => ({ x: 0, y: 0, scale: 1 }) },
   debugMode: { type: Boolean, default: false },
-  paused: { type: Boolean, default: false },
 });
 
 const emit = defineEmits(["update:debugScale"]);
@@ -186,7 +185,7 @@ const syncValidPointCounts = () => {
 let gl = null;
 let bokehRenderer = null;
 let debugCtx = null;
-let wasClearedWhenDisabled = false;
+let rafId = null;
 let lastTime = 0;
 let renderScale = 1;
 let viewW = window.innerWidth;
@@ -252,7 +251,7 @@ const toggleDebugOpen = (nextState) => {
 // ============================================================================
 // SISTEM SPAWN MASK (.PNG STATIS + KUAS DEV & EXPORT PNG)
 // ============================================================================
-const getProjectedBokehCircle = (normX, normY, radius, depth, phaseKey, out) => {
+const getProjectedBokehCircle = (normX, normY, radius, depth, phaseKey) => {
   const baseScale = 0.8;
   const userZoom = (props.userConfig?.l2dScale || baseScale) / baseScale;
   const phaseZoomBoost =
@@ -263,15 +262,8 @@ const getProjectedBokehCircle = (normX, normY, radius, depth, phaseKey, out) => 
   const posSpread = 1.0 + zoomDelta * (1.05 - depth) * 0.25;
   const fx = clamp(0.5 + (normX - 0.5) * posSpread, 0.002, 0.998);
   const fy = clamp(0.5 + (normY - 0.5) * posSpread, 0.002, 0.998);
-  const r = radius * zoomScale;
 
-  if (out) {
-    out.fx = fx;
-    out.fy = fy;
-    out.r = r;
-    return out;
-  }
-  return { fx, fy, r };
+  return { fx, fy, r: radius * zoomScale };
 };
 
 const isMaskCheckCenterOnly = () => {
@@ -894,14 +886,9 @@ const stepSeed = (deltaStep) => {
   rebuildAllBokehPools();
 };
 
-const EMPTY_OBJ = Object.freeze({});
-const LAYER_KEYS = ["large", "small"];
-const reusableTimeline = { zoomStart: 4.5, zoomEnd: 15.5 };
-const reusableProj = { fx: 0, fy: 0, r: 0 };
-
-const fillBokehTimelineConfig = (out) => {
+const getBokehTimelineConfig = () => {
   const charTimeline =
-    props.effectConfig?.timeline || props.characterInfo?.bokehTimeline || EMPTY_OBJ;
+    props.effectConfig?.timeline || props.characterInfo?.bokehTimeline || {};
   const zoomStart = Math.max(
     0,
     Number(charTimeline.zoomStart ?? BOKEH_LAYER_CONFIG.timeline.zoomStart) ||
@@ -912,22 +899,17 @@ const fillBokehTimelineConfig = (out) => {
     Number(charTimeline.zoomEnd ?? BOKEH_LAYER_CONFIG.timeline.zoomEnd) ||
       zoomStart,
   );
-  out.zoomStart = zoomStart;
-  out.zoomEnd = zoomEnd;
-  return out;
+  return { zoomStart, zoomEnd };
 };
 
-const getBokehTimelineConfig = () =>
-  fillBokehTimelineConfig({ zoomStart: 4.5, zoomEnd: 15.5 });
-
-const fillMergedPhaseConfig = (target, layerKey, phaseKey) => {
+const getMergedPhaseConfig = (layerKey, phaseKey) => {
   const baseLayer = BOKEH_LAYER_CONFIG[layerKey];
   const basePhase = baseLayer[phaseKey];
   const charLayer =
     (props.effectConfig?.layers || props.characterInfo?.bokehLayers)?.[
       layerKey
-    ] || EMPTY_OBJ;
-  const charPhase = charLayer[phaseKey] || EMPTY_OBJ;
+    ] || {};
+  const charPhase = charLayer[phaseKey] || {};
   const debugSpacingOverride = IS_DEV
     ? debugState.phaseSpacing?.[layerKey]?.[phaseKey]
     : null;
@@ -976,54 +958,52 @@ const fillMergedPhaseConfig = (target, layerKey, phaseKey) => {
     6.0,
   );
 
-  target.enabled =
-    (charLayer.enabled ?? baseLayer.enabled) && (charPhase.enabled ?? true);
-  target.shape = normalizeShape(rawShape);
-  target.ringCenter = ringCenter;
-  target.ringFalloff = ringFalloff;
-  target.minSpacingRatio = clamp(
-    debugSpacingOverride ??
-      charPhase.minSpacingRatio ??
-      charLayer.minSpacingRatio ??
-      basePhase.minSpacingRatio ??
-      baseLayer.minSpacingRatio ??
-      0.55,
-    0.1,
-    2.5,
-  );
-  target.edgeSoftness = clamp(
-    charPhase.edgeSoftness ??
-      charLayer.edgeSoftness ??
-      basePhase.edgeSoftness ??
-      baseLayer.edgeSoftness ??
-      0.2,
-    0.01,
-    0.85,
-  );
-  target.minDepth = clamp(charLayer.minDepth ?? baseLayer.minDepth ?? 0.3, 0.1, 1.0);
-  target.maxDepth = clamp(charLayer.maxDepth ?? baseLayer.maxDepth ?? 0.9, 0.1, 1.0);
-  target.count = Math.max(0, Math.round(charPhase.count ?? basePhase.count));
-  target.minRadius = charPhase.minRadius ?? basePhase.minRadius;
-  target.maxRadius = charPhase.maxRadius ?? basePhase.maxRadius;
-  target.opacity =
-    (charPhase.opacity ?? basePhase.opacity) *
-    globalOpacity *
-    (props.effectConfig?.opacity ?? props.characterInfo?.bokehOpacity ?? 1.0);
-  target.randomness = clamp(
-    (charPhase.randomness ?? basePhase.randomness) *
-      globalRand *
-      (props.effectConfig?.randomness ??
-        props.characterInfo?.bokehRandomness ??
-        1.0),
-    0,
-    2,
-  );
-  target.duration = Math.max(1.5, charPhase.duration ?? basePhase.duration);
-  return target;
+  return {
+    enabled:
+      (charLayer.enabled ?? baseLayer.enabled) && (charPhase.enabled ?? true),
+    shape: normalizeShape(rawShape),
+    ringCenter,
+    ringFalloff,
+    minSpacingRatio: clamp(
+      debugSpacingOverride ??
+        charPhase.minSpacingRatio ??
+        charLayer.minSpacingRatio ??
+        basePhase.minSpacingRatio ??
+        baseLayer.minSpacingRatio ??
+        0.55,
+      0.1,
+      2.5,
+    ),
+    edgeSoftness: clamp(
+      charPhase.edgeSoftness ??
+        charLayer.edgeSoftness ??
+        basePhase.edgeSoftness ??
+        baseLayer.edgeSoftness ??
+        0.2,
+      0.01,
+      0.85,
+    ),
+    minDepth: clamp(charLayer.minDepth ?? baseLayer.minDepth ?? 0.3, 0.1, 1.0),
+    maxDepth: clamp(charLayer.maxDepth ?? baseLayer.maxDepth ?? 0.9, 0.1, 1.0),
+    count: Math.max(0, Math.round(charPhase.count ?? basePhase.count)),
+    minRadius: charPhase.minRadius ?? basePhase.minRadius,
+    maxRadius: charPhase.maxRadius ?? basePhase.maxRadius,
+    opacity:
+      (charPhase.opacity ?? basePhase.opacity) *
+      globalOpacity *
+      (props.effectConfig?.opacity ?? props.characterInfo?.bokehOpacity ?? 1.0),
+    randomness: clamp(
+      (charPhase.randomness ?? basePhase.randomness) *
+        globalRand *
+        (props.effectConfig?.randomness ??
+          props.characterInfo?.bokehRandomness ??
+          1.0),
+      0,
+      2,
+    ),
+    duration: Math.max(1.5, charPhase.duration ?? basePhase.duration),
+  };
 };
-
-const getMergedPhaseConfig = (layerKey, phaseKey) =>
-  fillMergedPhaseConfig({}, layerKey, phaseKey);
 
 const randomizeSingleBokeh = (
   p,
@@ -1279,16 +1259,16 @@ const drawDebugOverlay = (activePhase) => {
   if (vs < 0.999) {
     debugCtx.save();
     debugCtx.strokeStyle = "#38bdf8";
-    debugCtx.lineWidth = 2 / vs;
-    debugCtx.setLineDash([10 / vs, 6 / vs]);
+    debugCtx.lineWidth = (2 * renderScale) / vs;
+    debugCtx.setLineDash([(10 * renderScale) / vs, (6 * renderScale) / vs]);
     debugCtx.strokeRect(0, 0, canvas.width, canvas.height);
 
     debugCtx.fillStyle = "#38bdf8";
-    debugCtx.font = `bold ${12 / vs}px sans-serif`;
+    debugCtx.font = `bold ${(12 * renderScale) / vs}px sans-serif`;
     debugCtx.fillText(
       `VIEWPORT BOUNDS (100%) — Zoom: ${Math.round(vs * 100)}%`,
-      8,
-      -8,
+      8 * renderScale,
+      -8 * renderScale,
     );
     debugCtx.restore();
   }
@@ -1314,13 +1294,13 @@ const drawDebugOverlay = (activePhase) => {
         const worldNormY = 0.5 + (proj.fy - 0.5) * camScale + camY;
         const cx = worldNormX * canvas.width;
         const cy = worldNormY * canvas.height;
-        const r = (proj.r / renderScale) * camScale;
+        const r = proj.r * camScale;
 
         debugCtx.strokeStyle =
           layerKey === "large"
             ? "rgba(56, 189, 248, 0.75)"
             : "rgba(250, 204, 21, 0.75)";
-        debugCtx.lineWidth = 1.5 / vs;
+        debugCtx.lineWidth = (1.5 * renderScale) / vs;
         debugCtx.beginPath();
         debugCtx.arc(cx, cy, r, 0, Math.PI * 2);
         debugCtx.stroke();
@@ -1329,7 +1309,7 @@ const drawDebugOverlay = (activePhase) => {
           layerKey === "large"
             ? "rgba(56, 189, 248, 0.35)"
             : "rgba(250, 204, 21, 0.35)";
-        debugCtx.setLineDash([4, 4]);
+        debugCtx.setLineDash([4 * renderScale, 4 * renderScale]);
         debugCtx.beginPath();
         debugCtx.arc(cx, cy, r * spacingRatio, 0, Math.PI * 2);
         debugCtx.stroke();
@@ -1337,14 +1317,14 @@ const drawDebugOverlay = (activePhase) => {
 
         debugCtx.fillStyle = "#ffffff";
         debugCtx.beginPath();
-        debugCtx.arc(cx, cy, 2.5 / vs, 0, Math.PI * 2);
+        debugCtx.arc(cx, cy, (2.5 * renderScale) / vs, 0, Math.PI * 2);
         debugCtx.fill();
 
-        debugCtx.font = `${11 / vs}px monospace`;
+        debugCtx.font = `${(11 * renderScale) / vs}px monospace`;
         debugCtx.fillText(
-          `${layerKey[0].toUpperCase()}#${p.slotIndex} (${Math.round(r)}px)`,
-          cx + 6 / vs,
-          cy - 4 / vs,
+          `${layerKey[0].toUpperCase()}#${p.slotIndex} (${Math.round(r / renderScale)}px)`,
+          cx + (6 * renderScale) / vs,
+          cy - (4 * renderScale) / vs,
         );
       }
     }
@@ -1363,7 +1343,7 @@ const drawDebugOverlay = (activePhase) => {
 
     debugCtx.strokeStyle =
       debugState.brushMode === "paint" ? "#ff3b3b" : "#38bdf8";
-    debugCtx.lineWidth = 2;
+    debugCtx.lineWidth = 2 * renderScale;
     debugCtx.beginPath();
     debugCtx.arc(cx, cy, brushPx, 0, Math.PI * 2);
     debugCtx.stroke();
@@ -1371,29 +1351,25 @@ const drawDebugOverlay = (activePhase) => {
 };
 
 const reusablePhaseConfigs = {
-  large: { beforeZoom: {}, duringZoom: {}, afterZoom: {} },
-  small: { beforeZoom: {}, duringZoom: {}, afterZoom: {} },
+  large: { beforeZoom: null, duringZoom: null, afterZoom: null },
+  small: { beforeZoom: null, duringZoom: null, afterZoom: null },
 };
 
-const renderFrame = (now, externalDelta) => {
-  if (props.paused) {
-    lastTime = 0;
-    return;
-  }
+const renderFrame = (now) => {
+  rafId = requestAnimationFrame(renderFrame);
   if (!gl || !bokehRenderer) return;
 
-  const rawDelta = Number.isFinite(externalDelta)
-    ? Math.min(externalDelta, 0.05)
-    : lastTime
-      ? Math.min((now - lastTime) / 1000, 0.05)
-      : 0;
+  const rawDelta = lastTime ? Math.min((now - lastTime) / 1000, 0.05) : 0;
   lastTime = now;
   const delta = IS_DEV && debugState.freezeParticles ? 0 : rawDelta;
 
   const canvas = bokehCanvasRef.value;
-  const w = canvas ? canvas.width : 0;
-  const h = canvas ? canvas.height : 0;
-  if (w <= 0 || h <= 0) return;
+  const w = canvas.width;
+  const h = canvas.height;
+
+  gl.viewport(0, 0, w, h);
+  gl.clearColor(0, 0, 0, 0);
+  gl.clear(gl.COLOR_BUFFER_BIT);
 
   const userShowFlag =
     props.userConfig?.bokehShow ??
@@ -1407,15 +1383,11 @@ const renderFrame = (now, externalDelta) => {
     globalOpacity > 0;
 
   if (!isEnabled) {
-    if (!wasClearedWhenDisabled) {
-      gl.clear(gl.COLOR_BUFFER_BIT);
-      wasClearedWhenDisabled = true;
-    }
     if (IS_DEV) drawDebugOverlay("beforeZoom");
     return;
   }
 
-  const { zoomStart, zoomEnd } = fillBokehTimelineConfig(reusableTimeline);
+  const { zoomStart, zoomEnd } = getBokehTimelineConfig();
   const phaseLock = IS_DEV ? debugState.phaseLock : "auto";
   const currentTime =
     phaseLock === "auto" ? props.elapsedTime : debugState.manualTime;
@@ -1431,16 +1403,9 @@ const renderFrame = (now, externalDelta) => {
 
   const fadeMultiplier = clamp(1 - (props.fadeOutAmount ?? 0), 0, 1);
   if (fadeMultiplier <= 0.002) {
-    if (!wasClearedWhenDisabled) {
-      gl.clear(gl.COLOR_BUFFER_BIT);
-      wasClearedWhenDisabled = true;
-    }
     if (IS_DEV) drawDebugOverlay(activePhase);
     return;
   }
-
-  wasClearedWhenDisabled = false;
-  gl.clear(gl.COLOR_BUFFER_BIT);
 
   const blendSpeed = phaseLock !== "auto" ? 1 : Math.min(1, rawDelta * 3.5);
   for (const key of PHASES) {
@@ -1448,7 +1413,13 @@ const renderFrame = (now, externalDelta) => {
     bokehWeights[key] += (target - bokehWeights[key]) * blendSpeed;
   }
 
-  const [normR, normG, normB] = cachedNormColor;
+  const [rgbR, rgbG, rgbB] = parseColorRgb(
+    props.effectConfig?.color ?? props.characterInfo?.bokehColor,
+    [248, 244, 238],
+  );
+  const normR = rgbR / 255;
+  const normG = rgbG / 255;
+  const normB = rgbB / 255;
   const vs = IS_DEV && debugState.open ? debugState.viewScale : 1.0;
 
   const camX = props.maskOffset?.x ?? 0;
@@ -1456,14 +1427,19 @@ const renderFrame = (now, externalDelta) => {
   const camScale = props.maskOffset?.scale ?? 1;
 
   for (const phaseKey of PHASES) {
-    fillMergedPhaseConfig(reusablePhaseConfigs.large[phaseKey], "large", phaseKey);
-    fillMergedPhaseConfig(reusablePhaseConfigs.small[phaseKey], "small", phaseKey);
+    reusablePhaseConfigs.large[phaseKey] = getMergedPhaseConfig(
+      "large",
+      phaseKey,
+    );
+    reusablePhaseConfigs.small[phaseKey] = getMergedPhaseConfig(
+      "small",
+      phaseKey,
+    );
   }
   const phaseConfigs = reusablePhaseConfigs;
-  const centerOnly = isMaskCheckCenterOnly();
 
   bokehRenderer.begin();
-  for (const layerKey of LAYER_KEYS) {
+  for (const layerKey of ["large", "small"]) {
     for (const phaseKey of PHASES) {
       const cfg = phaseConfigs[layerKey][phaseKey];
       if (!cfg.enabled || cfg.opacity <= 0) continue;
@@ -1488,7 +1464,6 @@ const renderFrame = (now, externalDelta) => {
       }
 
       const isGradientShape = cfg.shape === "gradient";
-      const layerPhaseOpacityScale = getBokehOpacityScale(layerKey, phaseKey);
 
       for (const p of pool) {
         p.life += delta;
@@ -1502,14 +1477,13 @@ const renderFrame = (now, externalDelta) => {
             p.radius,
             p.depth,
             phaseKey,
-            reusableProj,
           );
 
-          const nextAllowed = centerOnly
+          const nextAllowed = isMaskCheckCenterOnly()
             ? maskStore.isSamplePointAllowedByMask(
                 phaseKey,
-                nextNormX,
-                nextNormY,
+                nextProj.fx,
+                nextProj.fy,
               )
             : maskStore.isCircleStrictlyInsideMask(
                 phaseKey,
@@ -1548,7 +1522,7 @@ const renderFrame = (now, externalDelta) => {
           fadeCurve *
           phaseWeight *
           fadeMultiplier *
-          layerPhaseOpacityScale;
+          getBokehOpacityScale(layerKey, phaseKey);
         if (alpha <= 0.001) continue;
 
         const proj = getProjectedBokehCircle(
@@ -1557,7 +1531,6 @@ const renderFrame = (now, externalDelta) => {
           p.radius,
           p.depth,
           phaseKey,
-          reusableProj,
         );
 
         const worldNormX = 0.5 + (proj.fx - 0.5) * camScale + camX;
@@ -1603,18 +1576,17 @@ const handleKeyDown = (e) => {
 };
 
 const handleResize = () => {
-  renderScale = 0.5;
+  renderScale = Math.min(window.devicePixelRatio || 1, 1.5);
   viewW = window.innerWidth;
   viewH = window.innerHeight;
   const canvas = bokehCanvasRef.value;
   if (canvas) {
-    canvas.width = Math.max(1, Math.round(viewW * renderScale));
-    canvas.height = Math.max(1, Math.round(viewH * renderScale));
-    if (gl) gl.viewport(0, 0, canvas.width, canvas.height);
+    canvas.width = Math.round(viewW * renderScale);
+    canvas.height = Math.round(viewH * renderScale);
   }
   if (IS_DEV && debugCanvasRef.value) {
-    debugCanvasRef.value.width = Math.round(viewW);
-    debugCanvasRef.value.height = Math.round(viewH);
+    debugCanvasRef.value.width = Math.round(viewW * renderScale);
+    debugCanvasRef.value.height = Math.round(viewH * renderScale);
     debugCtx = debugCanvasRef.value.getContext("2d");
   }
 };
@@ -1624,20 +1596,6 @@ watch(
   (val) => {
     toggleDebugOpen(IS_DEV ? val : false);
   },
-);
-
-let cachedNormColor = [248 / 255, 244 / 255, 238 / 255];
-const syncBokehColor = () => {
-  const [r, g, b] = parseColorRgb(
-    props.effectConfig?.color ?? props.characterInfo?.bokehColor,
-    [248, 244, 238],
-  );
-  cachedNormColor = [r / 255, g / 255, b / 255];
-};
-watch(
-  () => [props.effectConfig?.color, props.characterInfo?.bokehColor],
-  syncBokehColor,
-  { immediate: true },
 );
 
 let loadToken = 0;
@@ -1689,8 +1647,6 @@ onMounted(async () => {
     canvas.getContext("webgl2", glConfig) ||
     canvas.getContext("webgl", glConfig);
   if (!gl) return;
-  gl.viewport(0, 0, canvas.width, canvas.height);
-  gl.clearColor(0, 0, 0, 0);
   bokehRenderer = createWebGLBokehRenderer(gl);
 
   debugState.seed =
@@ -1701,7 +1657,6 @@ onMounted(async () => {
     ) || 2026;
   const token = ++loadToken;
   const isStale = () => isUnmounted || token !== loadToken;
-  window.addEventListener("resize", handleResize);
   await loadMasksForCharacter(isStale);
   if (isUnmounted) return;
   if (token === loadToken) {
@@ -1714,8 +1669,10 @@ onMounted(async () => {
     window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("pointerup", onDebugPointerUp);
   }
+  window.addEventListener("resize", handleResize);
 
   lastTime = 0;
+  rafId = requestAnimationFrame(renderFrame);
 });
 
 onUnmounted(() => {
@@ -1727,12 +1684,9 @@ onUnmounted(() => {
   }
   window.removeEventListener("resize", handleResize);
   clearTimeout(statusTimer);
+  if (rafId !== null) cancelAnimationFrame(rafId);
   if (bokehRenderer) bokehRenderer.dispose();
   if (gl) gl.getExtension("WEBGL_lose_context")?.loseContext();
-});
-
-defineExpose({
-  tick: (now, delta) => renderFrame(now, delta),
 });
 </script>
 

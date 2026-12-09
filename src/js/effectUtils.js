@@ -10,15 +10,14 @@ export const clamp = (value, min, max) =>
 
 export const parseColorRgb = (raw, fallback = [255, 255, 255]) => {
   if (Array.isArray(raw) && raw.length >= 3) {
-    const isNorm = raw[0] <= 1 && raw[1] <= 1 && raw[2] <= 1;
     return [
-      isNorm
+      raw[0] <= 1
         ? Math.round(clamp(raw[0], 0, 1) * 255)
         : Math.round(clamp(raw[0], 0, 255)),
-      isNorm
+      raw[1] <= 1
         ? Math.round(clamp(raw[1], 0, 1) * 255)
         : Math.round(clamp(raw[1], 0, 255)),
-      isNorm
+      raw[2] <= 1
         ? Math.round(clamp(raw[2], 0, 1) * 255)
         : Math.round(clamp(raw[2], 0, 255)),
     ];

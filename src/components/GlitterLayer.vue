@@ -11,7 +11,6 @@ const props = defineProps({
   fadeOutAmount: { type: Number, default: 0 },
   maskOffset: { type: Object, default: () => ({ x: 0, y: 0, scale: 1 }) },
   debugMode: { type: Boolean, default: false },
-  paused: { type: Boolean, default: false },
 });
 
 const IS_DEV = import.meta.env.DEV;
@@ -118,7 +117,7 @@ for (const phase of PHASES) {
 let gl = null;
 let renderer = null;
 let debugCtx = null;
-let wasClearedWhenDisabled = false;
+let rafId = null;
 let lastTime = 0;
 let renderScale = 1;
 let viewW = window.innerWidth;
@@ -414,20 +413,12 @@ const exportActiveMaskPng = () => {
   flashStatus(`Exported glitter_${phase}.png`);
 };
 
-const EMPTY_OBJ = Object.freeze({});
-const reusableTimeline = { zoomStart: 4.5, zoomEnd: 15.5 };
-const reusablePhaseConfigs = {
-  beforeZoom: {},
-  duringZoom: {},
-  afterZoom: {},
-};
-
-const fillTimeline = (out) => {
+const getTimeline = () => {
   const charTl =
     props.effectConfig?.timeline ||
     props.characterInfo?.glitterTimeline ||
     props.characterInfo?.bokehTimeline ||
-    EMPTY_OBJ;
+    {};
   const zoomStart = Math.max(
     0,
     Number(charTl.zoomStart ?? GLITTER_CONFIG.timeline.zoomStart) || 0,
@@ -436,52 +427,47 @@ const fillTimeline = (out) => {
     zoomStart,
     Number(charTl.zoomEnd ?? GLITTER_CONFIG.timeline.zoomEnd) || zoomStart,
   );
-  out.zoomStart = zoomStart;
-  out.zoomEnd = zoomEnd;
-  return out;
+  return { zoomStart, zoomEnd };
 };
 
-const getTimeline = () => fillTimeline({ zoomStart: 4.5, zoomEnd: 15.5 });
-
-const fillPhaseConfig = (target, phaseKey) => {
+const getPhaseConfig = (phaseKey) => {
   const base = GLITTER_CONFIG[phaseKey];
   const charCfg =
     (props.effectConfig?.layers || props.characterInfo?.glitterLayers)?.[
       phaseKey
-    ] || EMPTY_OBJ;
-  const devOv = IS_DEV ? debugState.overrides[phaseKey] || EMPTY_OBJ : EMPTY_OBJ;
+    ] || {};
+  const devOv = IS_DEV ? debugState.overrides[phaseKey] || {} : {};
   const rawOpacity = Number(devOv.opacity ?? charCfg.opacity ?? base.opacity);
   const rawSpeed = Number(devOv.speed ?? charCfg.speed ?? base.speed);
 
-  target.enabled =
-    (props.effectConfig?.enabled ?? props.characterInfo?.glitter ?? true) !==
-      false && (charCfg.enabled ?? true);
-  target.count = Math.max(
-    0,
-    Math.min(180, Math.round(devOv.count ?? charCfg.count ?? base.count)),
-  );
-  target.minSize = Math.max(
-    0.5,
-    Number(devOv.minSize ?? charCfg.minSize ?? base.minSize) || base.minSize,
-  );
-  target.maxSize = Math.max(
-    1.0,
-    Number(devOv.maxSize ?? charCfg.maxSize ?? base.maxSize) || base.maxSize,
-  );
-  target.opacity = Math.max(
-    0,
-    Number.isFinite(rawOpacity) ? rawOpacity : base.opacity,
-  );
-  target.speed = Math.max(0, Number.isFinite(rawSpeed) ? rawSpeed : base.speed);
-  target.twinkleSpeed = Math.max(
-    0.2,
-    Number(devOv.twinkleSpeed ?? charCfg.twinkleSpeed ?? base.twinkleSpeed) ||
-      base.twinkleSpeed,
-  );
-  return target;
+  return {
+    enabled:
+      (props.effectConfig?.enabled ?? props.characterInfo?.glitter ?? true) !==
+        false && (charCfg.enabled ?? true),
+    count: Math.max(
+      0,
+      Math.min(180, Math.round(devOv.count ?? charCfg.count ?? base.count)),
+    ),
+    minSize: Math.max(
+      0.5,
+      Number(devOv.minSize ?? charCfg.minSize ?? base.minSize) || base.minSize,
+    ),
+    maxSize: Math.max(
+      1.0,
+      Number(devOv.maxSize ?? charCfg.maxSize ?? base.maxSize) || base.maxSize,
+    ),
+    opacity: Math.max(
+      0,
+      Number.isFinite(rawOpacity) ? rawOpacity : base.opacity,
+    ),
+    speed: Math.max(0, Number.isFinite(rawSpeed) ? rawSpeed : base.speed),
+    twinkleSpeed: Math.max(
+      0.2,
+      Number(devOv.twinkleSpeed ?? charCfg.twinkleSpeed ?? base.twinkleSpeed) ||
+        base.twinkleSpeed,
+    ),
+  };
 };
-
-const getPhaseConfig = (phaseKey) => fillPhaseConfig({}, phaseKey);
 
 const createGlitterParticle = (
   slotIndex,
@@ -652,9 +638,6 @@ const createWebGLGlitterRenderer = (glCtx) => {
   const MAX_PARTICLES = 360;
   const FLOATS_PER_VERTEX = 8;
   const vertexData = new Float32Array(MAX_PARTICLES * 6 * FLOATS_PER_VERTEX);
-  glCtx.bindBuffer(glCtx.ARRAY_BUFFER, buffer);
-  glCtx.bufferData(glCtx.ARRAY_BUFFER, vertexData.byteLength, glCtx.DYNAMIC_DRAW);
-  glCtx.bindBuffer(glCtx.ARRAY_BUFFER, null);
   let vertexCount = 0;
 
   return {
@@ -669,29 +652,37 @@ const createWebGLGlitterRenderer = (glCtx) => {
       const y0 = 1 - ((cy - radius) / canvasH) * 2;
       const y1 = 1 - ((cy + radius) / canvasH) * 2;
 
+      const corners = [
+        [x0, y0, -1, -1],
+        [x1, y0, 1, -1],
+        [x0, y1, -1, 1],
+        [x0, y1, -1, 1],
+        [x1, y0, 1, -1],
+        [x1, y1, 1, 1],
+      ];
+
       let offset = vertexCount * FLOATS_PER_VERTEX;
-      vertexData[offset++] = x0; vertexData[offset++] = y0; vertexData[offset++] = -1; vertexData[offset++] = -1;
-      vertexData[offset++] = r; vertexData[offset++] = g; vertexData[offset++] = b; vertexData[offset++] = a;
-      vertexData[offset++] = x1; vertexData[offset++] = y0; vertexData[offset++] = 1; vertexData[offset++] = -1;
-      vertexData[offset++] = r; vertexData[offset++] = g; vertexData[offset++] = b; vertexData[offset++] = a;
-      vertexData[offset++] = x0; vertexData[offset++] = y1; vertexData[offset++] = -1; vertexData[offset++] = 1;
-      vertexData[offset++] = r; vertexData[offset++] = g; vertexData[offset++] = b; vertexData[offset++] = a;
-      vertexData[offset++] = x0; vertexData[offset++] = y1; vertexData[offset++] = -1; vertexData[offset++] = 1;
-      vertexData[offset++] = r; vertexData[offset++] = g; vertexData[offset++] = b; vertexData[offset++] = a;
-      vertexData[offset++] = x1; vertexData[offset++] = y0; vertexData[offset++] = 1; vertexData[offset++] = -1;
-      vertexData[offset++] = r; vertexData[offset++] = g; vertexData[offset++] = b; vertexData[offset++] = a;
-      vertexData[offset++] = x1; vertexData[offset++] = y1; vertexData[offset++] = 1; vertexData[offset++] = 1;
-      vertexData[offset++] = r; vertexData[offset++] = g; vertexData[offset++] = b; vertexData[offset++] = a;
+      for (let i = 0; i < 6; i++) {
+        const c = corners[i];
+        vertexData[offset++] = c[0];
+        vertexData[offset++] = c[1];
+        vertexData[offset++] = c[2];
+        vertexData[offset++] = c[3];
+        vertexData[offset++] = r;
+        vertexData[offset++] = g;
+        vertexData[offset++] = b;
+        vertexData[offset++] = a;
+      }
       vertexCount += 6;
     },
     flush() {
       if (vertexCount === 0) return;
       glCtx.useProgram(program);
       glCtx.bindBuffer(glCtx.ARRAY_BUFFER, buffer);
-      glCtx.bufferSubData(
+      glCtx.bufferData(
         glCtx.ARRAY_BUFFER,
-        0,
         vertexData.subarray(0, vertexCount * FLOATS_PER_VERTEX),
+        glCtx.DYNAMIC_DRAW,
       );
 
       const stride = FLOATS_PER_VERTEX * 4;
@@ -761,32 +752,28 @@ const drawDebugOverlay = () => {
 
     debugCtx.strokeStyle =
       debugState.brushMode === "paint" ? "#ff3b3b" : "#38bdf8";
-    debugCtx.lineWidth = 2;
+    debugCtx.lineWidth = 2 * renderScale;
     debugCtx.beginPath();
     debugCtx.arc(cx, cy, brushPx, 0, Math.PI * 2);
     debugCtx.stroke();
   }
 };
 
-const renderFrame = (now, externalDelta) => {
-  if (props.paused) {
-    lastTime = 0;
-    return;
-  }
+const renderFrame = (now) => {
+  rafId = requestAnimationFrame(renderFrame);
   if (!gl || !renderer) return;
 
-  const rawDelta = Number.isFinite(externalDelta)
-    ? Math.min(externalDelta, 0.05)
-    : lastTime
-      ? Math.min((now - lastTime) / 1000, 0.05)
-      : 0;
+  const rawDelta = lastTime ? Math.min((now - lastTime) / 1000, 0.05) : 0;
   lastTime = now;
   const delta = IS_DEV && debugState.freezeParticles ? 0 : rawDelta;
 
   const canvas = glitterCanvasRef.value;
-  const w = canvas ? canvas.width : 0;
-  const h = canvas ? canvas.height : 0;
-  if (w <= 0 || h <= 0) return;
+  const w = canvas.width;
+  const h = canvas.height;
+
+  gl.viewport(0, 0, w, h);
+  gl.clearColor(0, 0, 0, 0);
+  gl.clear(gl.COLOR_BUFFER_BIT);
 
   const showFlag =
     props.userConfig?.glitterShow ?? props.userConfig?.glittershow ?? true;
@@ -794,15 +781,11 @@ const renderFrame = (now, externalDelta) => {
     showFlag === false ||
     (props.effectConfig?.enabled ?? props.characterInfo?.glitter) === false
   ) {
-    if (!wasClearedWhenDisabled) {
-      gl.clear(gl.COLOR_BUFFER_BIT);
-      wasClearedWhenDisabled = true;
-    }
     if (IS_DEV) drawDebugOverlay();
     return;
   }
 
-  const { zoomStart, zoomEnd } = fillTimeline(reusableTimeline);
+  const { zoomStart, zoomEnd } = getTimeline();
   const lock = IS_DEV ? debugState.phaseLock : "auto";
   const t = lock === "auto" ? props.elapsedTime : 0;
 
@@ -817,16 +800,9 @@ const renderFrame = (now, externalDelta) => {
 
   const fadeMultiplier = clamp(1 - (props.fadeOutAmount ?? 0), 0, 1);
   if (fadeMultiplier <= 0.002) {
-    if (!wasClearedWhenDisabled) {
-      gl.clear(gl.COLOR_BUFFER_BIT);
-      wasClearedWhenDisabled = true;
-    }
     if (IS_DEV) drawDebugOverlay();
     return;
   }
-
-  wasClearedWhenDisabled = false;
-  gl.clear(gl.COLOR_BUFFER_BIT);
 
   const blend = lock !== "auto" ? 1 : Math.min(1, rawDelta * 3.5);
   for (const key of PHASES) {
@@ -834,16 +810,23 @@ const renderFrame = (now, externalDelta) => {
     phaseWeights[key] += (target - phaseWeights[key]) * blend;
   }
 
-  const [normR, normG, normB] = cachedNormColor;
+  const [rgbR, rgbG, rgbB] = parseColorRgb(
+    props.effectConfig?.color ?? props.characterInfo?.glitterColor,
+    [255, 248, 232],
+  );
+  const normR = rgbR / 255;
+  const normG = rgbG / 255;
+  const normB = rgbB / 255;
 
   const camX = props.maskOffset?.x ?? 0;
   const camY = props.maskOffset?.y ?? 0;
   const camScale = props.maskOffset?.scale ?? 1;
 
-  for (const phaseKey of PHASES) {
-    fillPhaseConfig(reusablePhaseConfigs[phaseKey], phaseKey);
-  }
-  const phaseConfigs = reusablePhaseConfigs;
+  const phaseConfigs = {
+    beforeZoom: getPhaseConfig("beforeZoom"),
+    duringZoom: getPhaseConfig("duringZoom"),
+    afterZoom: getPhaseConfig("afterZoom"),
+  };
 
   const rawGlobalOpacity = Number(props.userConfig?.glitterOpacity ?? 1.0);
   const globalOpacity = Number.isFinite(rawGlobalOpacity)
@@ -950,18 +933,17 @@ const handleKeyDown = (e) => {
 };
 
 const handleResize = () => {
-  renderScale = 0.75;
+  renderScale = Math.min(window.devicePixelRatio || 1, 1.5);
   viewW = window.innerWidth;
   viewH = window.innerHeight;
   const canvas = glitterCanvasRef.value;
   if (canvas) {
-    canvas.width = Math.max(1, Math.round(viewW * renderScale));
-    canvas.height = Math.max(1, Math.round(viewH * renderScale));
-    if (gl) gl.viewport(0, 0, canvas.width, canvas.height);
+    canvas.width = Math.round(viewW * renderScale);
+    canvas.height = Math.round(viewH * renderScale);
   }
   if (IS_DEV && debugCanvasRef.value) {
-    debugCanvasRef.value.width = Math.round(viewW);
-    debugCanvasRef.value.height = Math.round(viewH);
+    debugCanvasRef.value.width = Math.round(viewW * renderScale);
+    debugCanvasRef.value.height = Math.round(viewH * renderScale);
     debugCtx = debugCanvasRef.value.getContext("2d");
   }
 };
@@ -971,20 +953,6 @@ watch(
   (val) => {
     debugState.open = IS_DEV ? Boolean(val) : false;
   },
-);
-
-let cachedNormColor = [1, 248 / 255, 232 / 255];
-const syncGlitterColor = () => {
-  const [r, g, b] = parseColorRgb(
-    props.effectConfig?.color ?? props.characterInfo?.glitterColor,
-    [255, 248, 232],
-  );
-  cachedNormColor = [r / 255, g / 255, b / 255];
-};
-watch(
-  () => [props.effectConfig?.color, props.characterInfo?.glitterColor],
-  syncGlitterColor,
-  { immediate: true },
 );
 
 let loadToken = 0;
@@ -1021,8 +989,6 @@ onMounted(async () => {
     canvas.getContext("webgl2", glConfig) ||
     canvas.getContext("webgl", glConfig);
   if (!gl) return;
-  gl.viewport(0, 0, canvas.width, canvas.height);
-  gl.clearColor(0, 0, 0, 0);
   renderer = createWebGLGlitterRenderer(gl);
 
   debugState.seed =
@@ -1033,7 +999,6 @@ onMounted(async () => {
     ) || 4049;
   const token = ++loadToken;
   const isStale = () => isUnmounted || token !== loadToken;
-  window.addEventListener("resize", handleResize);
   await loadMasksForCharacter(isStale);
   if (isUnmounted) return;
   if (token === loadToken) {
@@ -1044,8 +1009,10 @@ onMounted(async () => {
     window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("pointerup", onDebugPointerUp);
   }
+  window.addEventListener("resize", handleResize);
 
   lastTime = 0;
+  rafId = requestAnimationFrame(renderFrame);
 });
 
 onUnmounted(() => {
@@ -1059,12 +1026,9 @@ onUnmounted(() => {
   }
   window.removeEventListener("resize", handleResize);
   clearTimeout(statusTimer);
+  if (rafId !== null) cancelAnimationFrame(rafId);
   if (renderer) renderer.dispose();
   if (gl) gl.getExtension("WEBGL_lose_context")?.loseContext();
-});
-
-defineExpose({
-  tick: (now, delta) => renderFrame(now, delta),
 });
 </script>
 

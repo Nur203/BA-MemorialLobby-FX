@@ -11,12 +11,8 @@ const props = defineProps(["currentPlay"]);
 const IS_DEV = import.meta.env.DEV;
 
 const canvasRef = ref(null);
-const bokehLayerRef = ref(null);
-const glitterLayerRef = ref(null);
 let gl = null;
 let shader = null;
-const MASK_SOFTNESS = 0.35;
-let softMask = null;
 let batcher = null;
 let skeletonRenderer = null;
 let assetManager = null;
@@ -24,15 +20,6 @@ let animationFrameId = null;
 let lastFrameTime = 0;
 let renderScale = 1;
 let postController = null;
-const syncPostProcessToggles = () => {
-  postController?.setEffectToggles?.({
-    chromaticAberration: userConfig.ppChromaticAberration,
-    colorAdjustments: userConfig.ppColorAdjustments,
-    depthOfField: userConfig.ppDepthOfField,
-    liftGammaGain: userConfig.ppLiftGammaGain,
-    paniniProjection: userConfig.ppPaniniProjection,
-  });
-};
 let baClickFx = null;
 const baFxCanvasRef = ref(null);
 const baClickFxPointer = { active: new Set() };
@@ -42,33 +29,31 @@ const destroyBaClickFx = () => {
   baClickFxPointer.active.clear();
 };
 const syncBaClickFx = () => {
-  const enabled =
-    userConfig.baClickFx && !userConfig.editMode && !isEffectivelyPaused();
+  const enabled = userConfig.baClickFx && !userConfig.editMode;
   baClickFx?.setPaused(!enabled, { clear: !enabled });
 };
 const createBaClickFx = () => {
   destroyBaClickFx();
   const canvas = baFxCanvasRef.value;
   if (!canvas || !userConfig.baClickFx) return;
-  baClickFx = new BAClickFX({ target: canvas, autoLoop: false });
-  baClickFx.resize(window.innerWidth, window.innerHeight, 1);
+  baClickFx = new BAClickFX({ target: canvas });
+  baClickFx.resize(
+    window.innerWidth,
+    window.innerHeight,
+    Math.min(window.devicePixelRatio || 1, 2),
+  );
 };
 const handleBaClickResize = () =>
-  baClickFx?.resize(window.innerWidth, window.innerHeight, 1);
+  baClickFx?.resize(
+    window.innerWidth,
+    window.innerHeight,
+    Math.min(window.devicePixelRatio || 1, 2),
+  );
 const handleBaClickPointerDown = (event) => {
-  if (
-    !baClickFx ||
-    !userConfig.baClickFx ||
-    userConfig.editMode ||
-    isEffectivelyPaused()
-  )
-    return;
+  if (!baClickFx || !userConfig.baClickFx || userConfig.editMode) return;
   if (!userConfig.baClickFxClick && !userConfig.baClickFxTrail) return;
   if (!userConfig.baClickFxTrail) {
-    if (userConfig.baClickFxClick) {
-      baClickFx.boom(event.clientX, event.clientY);
-      baClickFx.drawNow();
-    }
+    if (userConfig.baClickFxClick) baClickFx.boom(event.clientX, event.clientY);
     return;
   }
   baClickFx.pointerDown({
@@ -76,7 +61,6 @@ const handleBaClickPointerDown = (event) => {
     y: event.clientY,
     pointerId: event.pointerId,
   });
-  baClickFx.drawNow();
   baClickFxPointer.active.add(event.pointerId);
 };
 const handleBaClickPointerMove = (event) => {
@@ -114,18 +98,6 @@ const activeGlitterConfig = ref({});
 const spineAnimationDefaultMix = 0.2;
 let isDragging = false;
 let currentTouchBoneInfo = [];
-let releasingTouchBone = null;
-let appliedTouchOffset = { bone: null, dx: 0, dy: 0 };
-let smoothedTouchOffset = { bone: null, dx: 0, dy: 0 };
-const clearAppliedTouchOffset = () => {
-  if (appliedTouchOffset.bone) {
-    appliedTouchOffset.bone.x -= appliedTouchOffset.dx;
-    appliedTouchOffset.bone.y -= appliedTouchOffset.dy;
-    appliedTouchOffset.bone = null;
-    appliedTouchOffset.dx = 0;
-    appliedTouchOffset.dy = 0;
-  }
-};
 let infoMap = null;
 let bokehConfigMap = {};
 let glitterConfigMap = {};
@@ -137,10 +109,9 @@ const syncActiveEffectConfigs = (sid) => {
 };
 let disableTouchEvent = true;
 let activeCharacter = null;
-let characterLoadToken = 0;
 let playRule = null;
-let windowOriginalWidth = window.innerWidth;
-let windowOriginalHeight = window.innerHeight;
+const windowOriginalWidth = window.innerWidth;
+const windowOriginalHeight = window.innerHeight;
 const effectArea = ref(null);
 const voiceRegion = "jp";
 const IDLE_R_DELAY_MS = 15000;
@@ -152,12 +123,10 @@ let subtitleTypeInterval = null;
 let subtitleTimerDeadline = 0;
 let subtitleTimerRemainingMs = 0;
 let subtitleTimerCallback = null;
-let subtitleTimerPending = false;
 let isTabHidden = document.hidden;
 let isWpPaused = false;
 let wasEffectivelyPaused = isTabHidden;
 const isEffectivelyPaused = () => isTabHidden || isWpPaused;
-const isPaused = ref(isEffectivelyPaused());
 let currentTalkAnim = "";
 let talkSessionCounter = 0;
 let activeSubtitleSession = {
@@ -175,7 +144,7 @@ const DEFAULT_USER_CONFIG = {
   voiceVolume: 0.3,
   l2dScale: 0.8,
   l2dOffsetX: 0,
-  l2dOffsetY: 50,
+  l2dOffsetY: 0,
   subtitleShow: true,
   subtitleSize: 24,
   subtitlePosX: 4.5,
@@ -189,11 +158,6 @@ const DEFAULT_USER_CONFIG = {
   bokehRandomness: 1.0,
   glitterShow: true,
   glitterOpacity: 1.0,
-  ppChromaticAberration: true,
-  ppColorAdjustments: true,
-  ppDepthOfField: true,
-  ppLiftGammaGain: true,
-  ppPaniniProjection: false,
 };
 
 const maskLagOffset = reactive({
@@ -202,19 +166,8 @@ const maskLagOffset = reactive({
   scale: 1,
 });
 
-const EMPTY_OBJ = Object.freeze({});
-const reusableMaskPhaseRule = {
-  pan: true,
-  zoom: true,
-  absoluteZoom: false,
-  zoomMultiplier: 1.0,
-};
-
 const cameraMaskTracker = {
   initialized: false,
-  skeletonRef: null,
-  camBone: null,
-  panBone: null,
   cameraBoneName: "",
   panBoneName: "",
   anchorPanX: 0,
@@ -230,9 +183,6 @@ const cameraMaskTracker = {
 
 const resetCameraMaskTracker = () => {
   cameraMaskTracker.initialized = false;
-  cameraMaskTracker.skeletonRef = null;
-  cameraMaskTracker.camBone = null;
-  cameraMaskTracker.panBone = null;
   cameraMaskTracker.cameraBoneName = "";
   cameraMaskTracker.panBoneName = "";
   cameraMaskTracker.anchorPanX = 0;
@@ -312,30 +262,28 @@ const DEFAULT_MASK_PHASE_RULES = {
   },
 };
 
-const resolveMaskPhaseRule = (trackCfg = EMPTY_OBJ, phaseName = "beforeZoom") => {
+const resolveMaskPhaseRule = (trackCfg = {}, phaseName = "beforeZoom") => {
   const defaults =
     DEFAULT_MASK_PHASE_RULES[phaseName] || DEFAULT_MASK_PHASE_RULES.beforeZoom;
   const raw = trackCfg?.[phaseName];
 
   if (typeof raw === "boolean") {
-    reusableMaskPhaseRule.pan = raw;
-    reusableMaskPhaseRule.zoom = raw;
-    reusableMaskPhaseRule.absoluteZoom = false;
-    reusableMaskPhaseRule.zoomMultiplier = 1.0;
-    return reusableMaskPhaseRule;
+    return {
+      pan: raw,
+      zoom: raw,
+      absoluteZoom: false,
+      zoomMultiplier: 1.0,
+    };
   }
 
   if (raw && typeof raw === "object") {
     const mult = Number(raw.zoomMultiplier);
-    reusableMaskPhaseRule.pan = raw.pan ?? defaults.pan;
-    reusableMaskPhaseRule.zoom = raw.zoom ?? defaults.zoom;
-    reusableMaskPhaseRule.absoluteZoom = Boolean(
-      raw.absoluteZoom ?? defaults.absoluteZoom,
-    );
-    reusableMaskPhaseRule.zoomMultiplier = Number.isFinite(mult)
-      ? mult
-      : defaults.zoomMultiplier;
-    return reusableMaskPhaseRule;
+    return {
+      pan: raw.pan ?? defaults.pan,
+      zoom: raw.zoom ?? defaults.zoom,
+      absoluteZoom: Boolean(raw.absoluteZoom ?? defaults.absoluteZoom),
+      zoomMultiplier: Number.isFinite(mult) ? mult : defaults.zoomMultiplier,
+    };
   }
 
   if (
@@ -343,35 +291,23 @@ const resolveMaskPhaseRule = (trackCfg = EMPTY_OBJ, phaseName = "beforeZoom") =>
     typeof trackCfg?.disableDuringZoom === "boolean"
   ) {
     const enabled = !trackCfg.disableDuringZoom;
-    reusableMaskPhaseRule.pan = enabled;
-    reusableMaskPhaseRule.zoom = enabled;
-    reusableMaskPhaseRule.absoluteZoom = false;
-    reusableMaskPhaseRule.zoomMultiplier = 1.0;
-    return reusableMaskPhaseRule;
+    return {
+      pan: enabled,
+      zoom: enabled,
+      absoluteZoom: false,
+      zoomMultiplier: 1.0,
+    };
   }
 
-  reusableMaskPhaseRule.pan = defaults.pan;
-  reusableMaskPhaseRule.zoom = defaults.zoom;
-  reusableMaskPhaseRule.absoluteZoom = defaults.absoluteZoom;
-  reusableMaskPhaseRule.zoomMultiplier = defaults.zoomMultiplier;
-  return reusableMaskPhaseRule;
+  return { ...defaults };
 };
 
-const updateCameraMaskLag = (delta, charInfo = EMPTY_OBJ) => {
+const updateCameraMaskLag = (delta, charInfo = {}) => {
   const spineObj = activeCharacter?.spineStudent;
   if (!spineObj?.skeleton) return;
 
-  if (cameraMaskTracker.skeletonRef !== spineObj.skeleton) {
-    cameraMaskTracker.skeletonRef = spineObj.skeleton;
-    cameraMaskTracker.camBone = resolveCameraBone(spineObj.skeleton, charInfo);
-    cameraMaskTracker.panBone = resolvePanBone(
-      spineObj.skeleton,
-      cameraMaskTracker.camBone,
-      charInfo,
-    );
-  }
-  const camBone = cameraMaskTracker.camBone;
-  const panBone = cameraMaskTracker.panBone;
+  const camBone = resolveCameraBone(spineObj.skeleton, charInfo);
+  const panBone = resolvePanBone(spineObj.skeleton, camBone, charInfo);
   if (!panBone) {
     maskLagOffset.x = 0;
     maskLagOffset.y = 0;
@@ -411,7 +347,7 @@ const updateCameraMaskLag = (delta, charInfo = EMPTY_OBJ) => {
   }
 
   // Evaluasi fase timeline & animasi aktif dari info.json
-  const trackCfg = charInfo?.maskCameraTrack || EMPTY_OBJ;
+  const trackCfg = charInfo?.maskCameraTrack || {};
   if (activeCharacter?.hasStartedIdle && trackCfg.resetOnIdle === true) {
     if (
       maskLagOffset.x !== 0 ||
@@ -426,17 +362,17 @@ const updateCameraMaskLag = (delta, charInfo = EMPTY_OBJ) => {
   }
 
   const timelineCfg =
-    activeBokehConfig.value?.timeline || charInfo?.bokehTimeline || EMPTY_OBJ;
+    activeBokehConfig.value?.timeline || charInfo?.bokehTimeline || {};
   const zoomStart = Number(timelineCfg.zoomStart ?? 4.5);
   const zoomEnd = Number(timelineCfg.zoomEnd ?? 15.5);
   const elapsed = bokehElapsedTime.value;
 
-  const track0Name = activeCharacter?.hasStartedIdle
-    ? ""
-    : spineObj.state?.getCurrent(0)?.animation?.name || "";
   const isIdleAnim =
     Boolean(activeCharacter?.hasStartedIdle) ||
-    (track0Name.includes("Idle") && !track0Name.includes("Start"));
+    (() => {
+      const track0Name = spineObj.state?.getCurrent(0)?.animation?.name || "";
+      return track0Name.includes("Idle") && !track0Name.includes("Start");
+    })();
 
   const phaseName =
     isIdleAnim || elapsed >= zoomEnd
@@ -930,7 +866,6 @@ const clearSubtitleTimers = () => {
   subtitleTimerDeadline = 0;
   subtitleTimerRemainingMs = 0;
   subtitleTimerCallback = null;
-  subtitleTimerPending = false;
 };
 
 const startSubtitleTimer = (delayMs, callback) => {
@@ -943,17 +878,14 @@ const startSubtitleTimer = (delayMs, callback) => {
   if (isEffectivelyPaused()) {
     subtitleTimerRemainingMs = ms;
     subtitleTimerDeadline = 0;
-    subtitleTimerPending = true;
     return;
   }
   subtitleTimerRemainingMs = 0;
-  subtitleTimerPending = false;
   subtitleTimerDeadline = Date.now() + ms;
   subtitleTimer = setTimeout(() => {
     subtitleTimer = null;
     subtitleTimerDeadline = 0;
     subtitleTimerRemainingMs = 0;
-    subtitleTimerPending = false;
     const cb = subtitleTimerCallback;
     subtitleTimerCallback = null;
     cb?.();
@@ -966,7 +898,6 @@ const pauseSubtitleTimer = () => {
     subtitleTimer = null;
     subtitleTimerRemainingMs = Math.max(0, subtitleTimerDeadline - Date.now());
     subtitleTimerDeadline = 0;
-    subtitleTimerPending = true;
   }
 };
 
@@ -974,12 +905,11 @@ const resumeSubtitleTimer = () => {
   if (
     subtitleTimer === null &&
     subtitleTimerCallback &&
-    subtitleTimerPending
+    subtitleTimerRemainingMs > 0
   ) {
     const cb = subtitleTimerCallback;
     const rem = subtitleTimerRemainingMs;
     subtitleTimerRemainingMs = 0;
-    subtitleTimerPending = false;
     startSubtitleTimer(rem, cb);
   }
 };
@@ -988,35 +918,14 @@ const syncPauseState = () => {
   const paused = isEffectivelyPaused();
   if (paused === wasEffectivelyPaused) return;
   wasEffectivelyPaused = paused;
-  isPaused.value = paused;
   lastFrameTime = 0;
-  postController?.setPaused?.(paused);
   if (paused) {
     activeCharacter?.pauseActiveVoice();
-    if (activeCharacter?.bgmContext?.state === "running") {
-      activeCharacter.bgmContext.suspend().catch(() => {});
-    }
-    if (activeCharacter) {
-      clearTimeout(activeCharacter.idleRTimer);
-      activeCharacter.idleRTimer = null;
-    }
     pauseSubtitleTimer();
   } else {
     activeCharacter?.resumeActiveVoice();
-    if (activeCharacter?.bgmContext?.state === "suspended") {
-      activeCharacter.bgmContext.resume().catch(() => {});
-    }
-    if (
-      activeCharacter?.hasStartedIdle &&
-      !activeCharacter.isIdleRPlaying &&
-      !currentTalkAnim &&
-      !isDragging
-    ) {
-      activeCharacter.startIdleRTimer();
-    }
     resumeSubtitleTimer();
   }
-  syncBaClickFx();
 };
 
 const clearSubtitle = () => {
@@ -1149,10 +1058,11 @@ const showSubtitle = (entryOrText, options = {}) => {
 
   const targetLineIndex = subtitleLines.value.length - 1;
   let charIndex = 1;
-  let typingElapsedMs = 0;
+  const startTime = performance.now();
 
   const hideSessionId = sessionId;
   const scheduleAutoHide = () => {
+    const typingElapsedMs = performance.now() - startTime;
     const holdMs = audioDurationMs
       ? Math.max(1500, audioDurationMs - typingElapsedMs + 800)
       : 4800;
@@ -1177,7 +1087,6 @@ const showSubtitle = (entryOrText, options = {}) => {
   subtitleTypeInterval = setInterval(() => {
     if (isEffectivelyPaused()) return;
     charIndex += 1;
-    typingElapsedMs += charSpeedMs;
     const currentLines = subtitleLines.value;
     if (!currentLines[targetLineIndex]) {
       clearSubtitleTimers();
@@ -1263,7 +1172,6 @@ class CharacterObject {
     this.activeFadeTransition = null;
     this.hasStartedIdle = false;
     this.isIdleRPlaying = false;
-    this.lastIdleRPoolIndex = -1;
     this._destroyed = false;
   }
   rebuildSortedLayers() {
@@ -1282,12 +1190,6 @@ class CharacterObject {
   destroy() {
     this._destroyed = true;
     clearTimeout(this.idleRTimer);
-    this.idleRTimer = null;
-    clearAppliedTouchOffset();
-    releasingTouchBone = null;
-    smoothedTouchOffset.bone = null;
-    smoothedTouchOffset.dx = 0;
-    smoothedTouchOffset.dy = 0;
     this.scheduledEffects = [];
     this.activeFadeTransition = null;
     currentTalkAnim = "";
@@ -1313,9 +1215,6 @@ class CharacterObject {
     if (this.bgmContext && this.bgmContext.state !== "closed") {
       this.bgmContext.close().catch(() => {});
     }
-    this.bgmContext = null;
-    this.bgmGainNode = null;
-    this.bgmBuffer = null;
     this.isBgmPlaying = false;
     if (this._unlockAudioHandler) {
       window.removeEventListener("pointerdown", this._unlockAudioHandler);
@@ -1326,7 +1225,6 @@ class CharacterObject {
       if (audio) {
         audio.pause();
         audio.removeAttribute("src");
-        audio.load();
       }
     });
     this.voiceAudioMap = {};
@@ -1373,16 +1271,14 @@ class CharacterObject {
     this.bgmSourceNode.start(0);
     this.isBgmPlaying = true;
 
-    if (isEffectivelyPaused()) {
-      this.bgmContext.suspend().catch(() => {});
-    } else if (this.bgmContext.state === "suspended") {
+    if (this.bgmContext.state === "suspended") {
       this.bgmContext.resume().catch(() => {});
       if (this._unlockAudioHandler) {
         window.removeEventListener("pointerdown", this._unlockAudioHandler);
         window.removeEventListener("keydown", this._unlockAudioHandler);
       }
       this._unlockAudioHandler = () => {
-        if (!isEffectivelyPaused() && this.bgmContext?.state === "suspended") {
+        if (this.bgmContext && this.bgmContext.state === "suspended") {
           this.bgmContext.resume().catch(() => {});
         }
         window.removeEventListener("pointerdown", this._unlockAudioHandler);
@@ -1415,63 +1311,20 @@ class CharacterObject {
     clearTimeout(this.idleRTimer);
     if (!this.hasStartedIdle || userConfig.editMode) return;
 
-    const idleRule = this.playRule?.idle_r;
-    let delayMs = IDLE_R_DELAY_MS;
-    if (
-      Array.isArray(idleRule?.delayMs) &&
-      idleRule.delayMs.length === 2 &&
-      typeof idleRule.delayMs[0] === "number" &&
-      Number.isFinite(idleRule.delayMs[0]) &&
-      typeof idleRule.delayMs[1] === "number" &&
-      Number.isFinite(idleRule.delayMs[1])
-    ) {
-      const lo = Math.min(idleRule.delayMs[0], idleRule.delayMs[1]);
-      const hi = Math.max(idleRule.delayMs[0], idleRule.delayMs[1]);
-      delayMs = Math.round(lo + Math.random() * (hi - lo));
-    }
-
     this.idleRTimer = setTimeout(() => {
       if (
-        this._destroyed ||
-        isDragging ||
-        currentTouchBoneInfo.length > 0 ||
-        disableTouchEvent ||
-        userConfig.editMode ||
-        isEffectivelyPaused()
+        !isDragging &&
+        currentTouchBoneInfo.length === 0 &&
+        !disableTouchEvent &&
+        !userConfig.editMode &&
+        this.playRule &&
+        this.playRule["idle_r"] &&
+        this.playRule["idle_r"]["main"]
       ) {
-        return;
-      }
-
-      const rule = this.playRule?.idle_r;
-      if (Array.isArray(rule?.pool) && rule.pool.length > 0) {
-        const candidates = [];
-        let totalWeight = 0;
-        for (let i = 0; i < rule.pool.length; i++) {
-          if (rule.pool.length > 1 && i === this.lastIdleRPoolIndex) continue;
-          const entry = rule.pool[i];
-          if (!entry?.main) continue;
-          const weight = Number(entry.weight) > 0 ? Number(entry.weight) : 1;
-          candidates.push({ index: i, main: entry.main, weight });
-          totalWeight += weight;
-        }
-        if (candidates.length === 0) return;
-        let r = Math.random() * totalWeight;
-        let picked = candidates[candidates.length - 1];
-        for (const c of candidates) {
-          r -= c.weight;
-          if (r <= 0) {
-            picked = c;
-            break;
-          }
-        }
-        this.lastIdleRPoolIndex = picked.index;
-        this._spinePlayAnimation(picked.main, "idle_r");
-        this.isIdleRPlaying = true;
-      } else if (rule?.main) {
-        this._spinePlayAnimation(rule.main, "idle_r");
+        this._spinePlayAnimation(this.playRule["idle_r"]["main"], "idle_r");
         this.isIdleRPlaying = true;
       }
-    }, delayMs);
+    }, IDLE_R_DELAY_MS);
   }
   stopIdleR() {
     clearTimeout(this.idleRTimer);
@@ -1490,11 +1343,6 @@ class CharacterObject {
       let settled = false;
       const finish = () => {
         if (settled) return;
-        if (this._destroyed || !assetManager || !gl) {
-          settled = true;
-          resolve();
-          return;
-        }
         if (assetManager.isLoadingComplete()) {
           settled = true;
           if (assetManager.hasErrors && assetManager.hasErrors()) {
@@ -1525,30 +1373,15 @@ class CharacterObject {
       }
     });
 
-    if (this._destroyed || !assetManager || !gl) return null;
-
     const atlas = assetManager.get(atlasPath);
-    const isPma = Boolean(atlas?.pages?.some((p) => p.pma));
-    const isWebGL2 =
-      typeof WebGL2RenderingContext !== "undefined" &&
-      gl instanceof WebGL2RenderingContext;
     for (const page of atlas.pages) {
       if (page.texture && page.texture.texture) {
-        const isPot =
-          page.width > 0 &&
-          page.height > 0 &&
-          (page.width & (page.width - 1)) === 0 &&
-          (page.height & (page.height - 1)) === 0;
-        if (isWebGL2 || isPot) {
-          gl.bindTexture(gl.TEXTURE_2D, page.texture.texture);
-          gl.generateMipmap(gl.TEXTURE_2D);
-          gl.texParameteri(
-            gl.TEXTURE_2D,
-            gl.TEXTURE_MIN_FILTER,
-            gl.LINEAR_MIPMAP_LINEAR,
-          );
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-        }
+        gl.bindTexture(gl.TEXTURE_2D, page.texture.texture);
+        gl.generateMipmap(gl.TEXTURE_2D);
+        page.texture.setFilters(
+          spine.TextureFilter.MipMapLinearLinear,
+          spine.TextureFilter.Linear,
+        );
       }
     }
     const atlasLoader = new spine.AtlasAttachmentLoader(atlas);
@@ -1618,52 +1451,9 @@ class CharacterObject {
     const boundsWidth = maxX - minX;
     const boundsHeight = maxY - minY;
 
-    const drawOrder = skeleton.drawOrder;
-    const bgMaskIdx = drawOrder.findIndex(
-      (s) => s.data.name === "BG_Clipping_area",
-    );
-    const chaMaskIdx = drawOrder.findIndex(
-      (s) => s.data.name === "Cha_Clipping_area",
-    );
-    let stencilMask = null;
-    if (bgMaskIdx >= 0 && chaMaskIdx >= 0) {
-      let bgLightStart = -1;
-      let bgLightEnd = -1;
-      let chaLightStart = -1;
-      let chaLightEnd = -1;
-      for (let i = 0; i < bgMaskIdx; i++) {
-        const name = drawOrder[i].data.name;
-        if (name.startsWith("BG_Tank_Light_01_")) {
-          if (bgLightStart < 0) bgLightStart = i;
-          bgLightEnd = i;
-        } else if (name.startsWith("light_")) {
-          if (chaLightStart < 0) chaLightStart = i;
-          chaLightEnd = i;
-        }
-      }
-      if (
-        bgLightStart >= 0 &&
-        bgLightEnd >= bgLightStart &&
-        chaLightStart >= 0 &&
-        chaLightEnd >= chaLightStart
-      ) {
-        stencilMask = {
-          bgMaskIdx,
-          chaMaskIdx,
-          bgLightStart,
-          bgLightEnd,
-          chaLightStart,
-          chaLightEnd,
-          scratchOrder: [],
-        };
-      }
-    }
-
     const spineObject = {
       skeleton,
       state,
-      isPma,
-      stencilMask,
       bounds: {
         x: minX,
         y: minY,
@@ -1748,9 +1538,8 @@ class CharacterObject {
 
     state.clearTracks();
   }
-  updateTransformAndBounds(options = {}) {
+  updateTransformAndBounds() {
     if (!this.spineStudent) return;
-    const { preserveSubtitle = false } = options;
     const currentInfo = getCharacterInfo(this.sid);
 
     this._spineResize(this.spineStudent);
@@ -1765,7 +1554,7 @@ class CharacterObject {
     const saved = loadSavedLayout(this);
     const savedBounds = saved?.bounds || {};
 
-    if (!preserveSubtitle && saved?.subtitle) {
+    if (saved?.subtitle) {
       userConfig.subtitlePosX = saved.subtitle.posX ?? userConfig.subtitlePosX;
       userConfig.subtitlePosY = saved.subtitle.posY ?? userConfig.subtitlePosY;
     }
@@ -1887,7 +1676,7 @@ class CharacterObject {
       home: charRule["home"] || defaultRule["home"],
       idle_r: charRule["idle_r"] || extraDefaultRule["idle_r"] || null,
       pat1: charRule["pat1"] || charRule["pat"] || defaultRule["pat"],
-      pat2: "pat2" in charRule ? charRule["pat2"] : (extraDefaultRule["pat2"] || null),
+      pat2: charRule["pat2"] || extraDefaultRule["pat2"] || null,
       look: charRule["look"] || defaultRule["look"],
       cheek: charRule["cheek"] || charRule["chin"] || defaultRule["chin"],
     };
@@ -1977,15 +1766,6 @@ class CharacterObject {
             !otherEntry.isComplete();
 
           if (!isOtherTalkRunning) {
-            for (const trackIndex of [1, 2]) {
-              const currentEntry = this.spineStudent.state.getCurrent(trackIndex);
-              if (currentEntry?.animation?.name?.startsWith("Talk_")) {
-                this.spineStudent.state.setEmptyAnimation(
-                  trackIndex,
-                  spineAnimationDefaultMix,
-                );
-              }
-            }
             disableTouchEvent = userConfig.editMode;
             currentTalkAnim = "";
             this.voicePausedBySystem = false;
@@ -2071,8 +1851,8 @@ class CharacterObject {
       });
     }
 
-    this.spineStudent.beforeUpdateWorldTransforms = (delta) => {
-      applyTouchBoneOffset(delta);
+    this.spineStudent.beforeUpdateWorldTransforms = () => {
+      applyTouchBoneOffset();
 
       for (const { slot, cfg } of slotFxConfigs) {
         if (Math.abs(slot.color.a - slot._lastAppliedAlpha) > 0.0001) {
@@ -2449,23 +2229,17 @@ class CharacterObject {
         const bgmBytes = await (bgmBytesPromise ||
           loadFileBuffer(`./bgm/${currentInfo["bgm"]}`));
         if (this._destroyed) return;
-        if (bgmBytes) {
-          const AudioCtx = window.AudioContext || window.webkitAudioContext;
-          this.bgmContext = new AudioCtx();
-          this.bgmBuffer = await this.bgmContext.decodeAudioData(
-            bgmBytes.buffer.slice(0),
-          );
-          if (this._destroyed) {
-            this.bgmContext.close().catch(() => {});
-            this.bgmContext = null;
-            return;
-          }
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        this.bgmContext = new AudioCtx();
+        this.bgmBuffer = await this.bgmContext.decodeAudioData(
+          bgmBytes.buffer.slice(0),
+        );
+        if (this._destroyed) {
+          this.bgmContext.close().catch(() => {});
+          this.bgmContext = null;
+          return;
         }
       } catch (err) {
-        if (this.bgmContext && this.bgmContext.state !== "closed") {
-          this.bgmContext.close().catch(() => {});
-        }
-        this.bgmContext = null;
         console.warn(`Failed to load BGM: ./bgm/${currentInfo["bgm"]}`, err);
       }
     }
@@ -2524,7 +2298,6 @@ class CharacterObject {
     const sceneEntries = Object.entries(scenes);
     const extraScenePromises = sceneEntries.map(async ([key, value]) => {
       const spineObject = await this._spineObjectCreate(key);
-      if (!spineObject || this._destroyed) return;
       spineObject.zIndex = value.zIndex ?? 0;
       spineObject.state.addListener({
         end: (entry) => {
@@ -2549,7 +2322,6 @@ class CharacterObject {
       studentPromise,
       ...extraScenePromises,
     ]);
-    if (this._destroyed || !studentSpine) return;
 
     studentSpine.zIndex = currentInfo.zIndex ?? 0;
     this.spineStudent = studentSpine;
@@ -2582,7 +2354,6 @@ class CharacterObject {
 }
 
 const loadActiveCharacter = async (playConfig) => {
-  const loadToken = ++characterLoadToken;
   if (activeCharacter) {
     activeCharacter.destroy();
     activeCharacter = null;
@@ -2615,44 +2386,25 @@ const loadActiveCharacter = async (playConfig) => {
     Array.isArray(charInfo.postProcessFiles) &&
     charInfo.postProcessFiles.length > 0;
 
-  const [postResult, initResult] = await Promise.allSettled([
+  const [createdPost] = await Promise.all([
     shouldCreatePost
       ? createUnityPostProcessController(
           charInfo.postProcessFiles,
           gl,
           canvas.width,
           canvas.height,
-        ).catch((err) => {
-          console.warn("[postProcess]", err);
-          return null;
-        })
+        )
       : Promise.resolve(null),
     nextCharacter.spineInit(),
   ]);
 
-  const createdPost = postResult.status === "fulfilled" ? postResult.value : null;
-
-  if (
-    initResult.status === "rejected" ||
-    loadToken !== characterLoadToken ||
-    activeCharacter !== nextCharacter ||
-    isUnmounted
-  ) {
-    if (initResult.status === "rejected") {
-      console.warn("[spineInit]", initResult.reason);
-    }
-    createdPost?.destroy();
+  if (activeCharacter !== nextCharacter) {
     nextCharacter.destroy();
-    if (activeCharacter === nextCharacter) {
-      activeCharacter = null;
-      window.activeCharacter = null;
-    }
+    createdPost?.destroy();
     return;
   }
 
   postController = createdPost;
-  if (canvas) postController?.resize(canvas.width, canvas.height);
-  syncPostProcessToggles();
 
   nextCharacter.addToStage();
   if (userConfig.debugShowDragArea || userConfig.editMode) {
@@ -2660,68 +2412,26 @@ const loadActiveCharacter = async (playConfig) => {
   } else {
     isDragging = false;
     disableTouchEvent = true;
-    clearAppliedTouchOffset();
     currentTouchBoneInfo = [];
-    releasingTouchBone = null;
-    smoothedTouchOffset.bone = null;
-    smoothedTouchOffset.dx = 0;
-    smoothedTouchOffset.dy = 0;
   }
   nextCharacter.begin();
-  syncPauseState();
 };
 
-const applyTouchBoneOffset = (delta = 0) => {
+const applyTouchBoneOffset = () => {
   if (currentTouchBoneInfo.length > 0) {
-    releasingTouchBone = null;
     const bone = currentTouchBoneInfo[0];
-    const targetDy = -clamp(
+    bone.y = -clamp(
       ((currentTouchBoneInfo[2] - currentTouchBoneInfo[1].x) * 200) /
         windowOriginalWidth,
       -120,
       120,
     );
-    const targetDx = -clamp(
+    bone.x = -clamp(
       ((currentTouchBoneInfo[3] - currentTouchBoneInfo[1].y) * 200) /
         windowOriginalHeight,
       -120,
       120,
     );
-    const prevDx =
-      smoothedTouchOffset.bone === bone ? smoothedTouchOffset.dx : 0;
-    const prevDy =
-      smoothedTouchOffset.bone === bone ? smoothedTouchOffset.dy : 0;
-    const alpha = 1 - Math.exp(-14 * Math.max(0, delta));
-    const dx = prevDx + (targetDx - prevDx) * alpha;
-    const dy = prevDy + (targetDy - prevDy) * alpha;
-    bone.x += dx;
-    bone.y += dy;
-    appliedTouchOffset.bone = bone;
-    appliedTouchOffset.dx = dx;
-    appliedTouchOffset.dy = dy;
-    smoothedTouchOffset.bone = bone;
-    smoothedTouchOffset.dx = dx;
-    smoothedTouchOffset.dy = dy;
-  } else if (releasingTouchBone) {
-    const factor = Math.exp(-12 * Math.max(0, delta));
-    releasingTouchBone.dx *= factor;
-    releasingTouchBone.dy *= factor;
-    if (Math.hypot(releasingTouchBone.dx, releasingTouchBone.dy) < 0.1) {
-      releasingTouchBone = null;
-      smoothedTouchOffset.bone = null;
-      smoothedTouchOffset.dx = 0;
-      smoothedTouchOffset.dy = 0;
-    } else {
-      const { bone, dx, dy } = releasingTouchBone;
-      bone.x += dx;
-      bone.y += dy;
-      appliedTouchOffset.bone = bone;
-      appliedTouchOffset.dx = dx;
-      appliedTouchOffset.dy = dy;
-      smoothedTouchOffset.bone = bone;
-      smoothedTouchOffset.dx = dx;
-      smoothedTouchOffset.dy = dy;
-    }
   }
 };
 
@@ -2796,8 +2506,6 @@ const getCanvasPointerPos = (ev) => {
 
 const onCanvasPointerDown = (e) => {
   if (!isInteractionReady()) return;
-  clearAppliedTouchOffset();
-  releasingTouchBone = null;
   isDragging = true;
   setBonePosition(e);
 };
@@ -2809,296 +2517,12 @@ const onCanvasPointerMove = (e) => {
 const endTouchInteraction = () => {
   isDragging = false;
   if (currentTouchBoneInfo.length > 0) {
-    const bone = currentTouchBoneInfo[0];
-    const dx = appliedTouchOffset.bone === bone ? appliedTouchOffset.dx : 0;
-    const dy = appliedTouchOffset.bone === bone ? appliedTouchOffset.dy : 0;
-    releasingTouchBone =
-      bone && Math.hypot(dx, dy) >= 0.1 ? { bone, dx, dy } : null;
-    if (!releasingTouchBone) {
-      smoothedTouchOffset.bone = null;
-      smoothedTouchOffset.dx = 0;
-      smoothedTouchOffset.dy = 0;
-    }
+    currentTouchBoneInfo[0].x = 0;
+    currentTouchBoneInfo[0].y = 0;
     activeCharacter?.spineAnimationControl(currentTouchBoneInfo[4], "after");
     currentTouchBoneInfo = [];
     activeCharacter?.startIdleRTimer();
   }
-};
-
-const createMaskTarget = (w, h) => {
-  const tex = gl.createTexture();
-  gl.bindTexture(gl.TEXTURE_2D, tex);
-  gl.texImage2D(
-    gl.TEXTURE_2D,
-    0,
-    gl.RGBA,
-    w,
-    h,
-    0,
-    gl.RGBA,
-    gl.UNSIGNED_BYTE,
-    null,
-  );
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  const fbo = gl.createFramebuffer();
-  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-  gl.framebufferTexture2D(
-    gl.FRAMEBUFFER,
-    gl.COLOR_ATTACHMENT0,
-    gl.TEXTURE_2D,
-    tex,
-    0,
-  );
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-  gl.bindTexture(gl.TEXTURE_2D, null);
-  return { fbo, tex };
-};
-
-const compileMaskProgram = () => {
-  const compile = (type, src) => {
-    const s = gl.createShader(type);
-    gl.shaderSource(s, src);
-    gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
-      const log = gl.getShaderInfoLog(s);
-      gl.deleteShader(s);
-      throw new Error(log || "SoftMask shader compile error");
-    }
-    return s;
-  };
-  const vs = compile(
-    gl.VERTEX_SHADER,
-    `attribute vec2 aPos;varying vec2 v_uv;void main(){v_uv=aPos*0.5+0.5;gl_Position=vec4(aPos,0.0,1.0);}`,
-  );
-  let fs;
-  try {
-    fs = compile(
-      gl.FRAGMENT_SHADER,
-      `precision mediump float;
-varying vec2 v_uv;
-uniform sampler2D uLightTex;
-uniform sampler2D uMaskTex;
-uniform float uMaskSoftness;
-uniform vec2 uTexelSize;
-void main(){
-  vec4 light=texture2D(uLightTex,v_uv);
-  float m=texture2D(uMaskTex,v_uv).a;
-  if(uMaskSoftness<=0.5){
-    float edge=max(uMaskSoftness,0.005);
-    m=smoothstep(0.5-edge,0.5+edge,m);
-  }else{
-    vec2 r=(uMaskSoftness-0.5)*4.0*uTexelSize;
-    m=m*0.4
-      +texture2D(uMaskTex,v_uv+vec2(r.x,0.0)).a*0.15
-      +texture2D(uMaskTex,v_uv-vec2(r.x,0.0)).a*0.15
-      +texture2D(uMaskTex,v_uv+vec2(0.0,r.y)).a*0.15
-      +texture2D(uMaskTex,v_uv-vec2(0.0,r.y)).a*0.15;
-  }
-  gl_FragColor=light*m;
-}`,
-    );
-  } catch (err) {
-    gl.deleteShader(vs);
-    throw err;
-  }
-  const program = gl.createProgram();
-  gl.attachShader(program, vs);
-  gl.attachShader(program, fs);
-  gl.linkProgram(program);
-  gl.deleteShader(vs);
-  gl.deleteShader(fs);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    const log = gl.getProgramInfoLog(program);
-    gl.deleteProgram(program);
-    throw new Error(log || "SoftMask program link error");
-  }
-  return program;
-};
-
-const ensureSoftMask = (rawW, rawH) => {
-  const w = Math.max(1, Math.round(rawW));
-  const h = Math.max(1, Math.round(rawH));
-  const maskW = Math.max(1, Math.round(w * 0.5));
-  const maskH = Math.max(1, Math.round(h * 0.5));
-  let changed = false;
-  if (!softMask) {
-    const program = compileMaskProgram();
-    const vbo = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-    gl.bufferData(
-      gl.ARRAY_BUFFER,
-      new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]),
-      gl.STATIC_DRAW,
-    );
-    gl.bindBuffer(gl.ARRAY_BUFFER, null);
-    const mask = createMaskTarget(maskW, maskH);
-    const light = createMaskTarget(w, h);
-    const uLightLoc = gl.getUniformLocation(program, "uLightTex");
-    const uMaskLoc = gl.getUniformLocation(program, "uMaskTex");
-    const uSoftnessLoc = gl.getUniformLocation(program, "uMaskSoftness");
-    const uTexelLoc = gl.getUniformLocation(program, "uTexelSize");
-    gl.useProgram(program);
-    gl.uniform1i(uLightLoc, 0);
-    gl.uniform1i(uMaskLoc, 1);
-    gl.uniform1f(uSoftnessLoc, MASK_SOFTNESS);
-    gl.uniform2f(uTexelLoc, 1 / maskW, 1 / maskH);
-    gl.useProgram(null);
-    softMask = {
-      maskFbo: mask.fbo,
-      maskTex: mask.tex,
-      lightFbo: light.fbo,
-      lightTex: light.tex,
-      program,
-      vbo,
-      posLoc: gl.getAttribLocation(program, "aPos"),
-      uLightLoc,
-      uMaskLoc,
-      uSoftnessLoc,
-      uTexelLoc,
-      maskW,
-      maskH,
-      width: w,
-      height: h,
-    };
-    changed = true;
-  } else if (softMask.width !== w || softMask.height !== h) {
-    gl.bindTexture(gl.TEXTURE_2D, softMask.maskTex);
-    gl.texImage2D(
-      gl.TEXTURE_2D,
-      0,
-      gl.RGBA,
-      maskW,
-      maskH,
-      0,
-      gl.RGBA,
-      gl.UNSIGNED_BYTE,
-      null,
-    );
-    gl.bindTexture(gl.TEXTURE_2D, softMask.lightTex);
-    gl.texImage2D(
-      gl.TEXTURE_2D,
-      0,
-      gl.RGBA,
-      w,
-      h,
-      0,
-      gl.RGBA,
-      gl.UNSIGNED_BYTE,
-      null,
-    );
-    gl.bindTexture(gl.TEXTURE_2D, null);
-    gl.useProgram(softMask.program);
-    gl.uniform2f(softMask.uTexelLoc, 1 / maskW, 1 / maskH);
-    gl.useProgram(null);
-    softMask.maskW = maskW;
-    softMask.maskH = maskH;
-    softMask.width = w;
-    softMask.height = h;
-    changed = true;
-  }
-  return { sm: softMask, changed };
-};
-
-const disposeSoftMask = () => {
-  if (!softMask || !gl) {
-    softMask = null;
-    return;
-  }
-  gl.deleteTexture(softMask.maskTex);
-  gl.deleteTexture(softMask.lightTex);
-  gl.deleteFramebuffer(softMask.maskFbo);
-  gl.deleteFramebuffer(softMask.lightFbo);
-  gl.deleteBuffer(softMask.vbo);
-  gl.deleteProgram(softMask.program);
-  softMask = null;
-};
-
-const bindActiveTarget = (usePostProcess, canvasW, canvasH) => {
-  if (usePostProcess) {
-    postController.bindSceneTarget();
-  } else {
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, canvasW, canvasH);
-  }
-};
-
-const drawSlotRange = (
-  skeleton,
-  mvp,
-  isPma,
-  origDrawOrder,
-  scratch,
-  startIdx,
-  endIdx,
-) => {
-  if (endIdx < startIdx) return;
-  scratch.length = 0;
-  for (let j = startIdx; j <= endIdx; j++) {
-    scratch.push(origDrawOrder[j]);
-  }
-  skeleton.drawOrder = scratch;
-  shader.bind();
-  shader.setUniformi(spine.Shader.SAMPLER, 0);
-  shader.setUniform4x4f(spine.Shader.MVP_MATRIX, mvp.values);
-  batcher.begin(shader);
-  skeletonRenderer.premultipliedAlpha = Boolean(isPma);
-  skeletonRenderer.draw(batcher, skeleton);
-  batcher.end();
-  shader.unbind();
-  skeleton.drawOrder = origDrawOrder;
-};
-
-const drawMaskedRange = (
-  sm,
-  usePostProcess,
-  canvasW,
-  canvasH,
-  skeleton,
-  mvp,
-  isPma,
-  origDrawOrder,
-  scratch,
-  maskSlotIdx,
-  startIdx,
-  endIdx,
-) => {
-  gl.bindFramebuffer(gl.FRAMEBUFFER, sm.maskFbo);
-  gl.viewport(0, 0, sm.maskW, sm.maskH);
-  gl.clearColor(0, 0, 0, 0);
-  gl.clear(gl.COLOR_BUFFER_BIT);
-  const maskSlot = origDrawOrder[maskSlotIdx];
-  const prevAlpha = maskSlot.color.a;
-  maskSlot.color.a = 1.0;
-  drawSlotRange(skeleton, mvp, isPma, origDrawOrder, scratch, maskSlotIdx, maskSlotIdx);
-  maskSlot.color.a = prevAlpha;
-
-  gl.bindFramebuffer(gl.FRAMEBUFFER, sm.lightFbo);
-  gl.viewport(0, 0, canvasW, canvasH);
-  gl.clearColor(0, 0, 0, 0);
-  gl.clear(gl.COLOR_BUFFER_BIT);
-  drawSlotRange(skeleton, mvp, isPma, origDrawOrder, scratch, startIdx, endIdx);
-
-  bindActiveTarget(usePostProcess, canvasW, canvasH);
-  gl.enable(gl.BLEND);
-  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-  gl.useProgram(sm.program);
-  gl.bindBuffer(gl.ARRAY_BUFFER, sm.vbo);
-  gl.enableVertexAttribArray(sm.posLoc);
-  gl.vertexAttribPointer(sm.posLoc, 2, gl.FLOAT, false, 8, 0);
-  gl.activeTexture(gl.TEXTURE0);
-  gl.bindTexture(gl.TEXTURE_2D, sm.lightTex);
-  gl.activeTexture(gl.TEXTURE1);
-  gl.bindTexture(gl.TEXTURE_2D, sm.maskTex);
-  gl.drawArrays(gl.TRIANGLES, 0, 6);
-  gl.disableVertexAttribArray(sm.posLoc);
-  gl.bindTexture(gl.TEXTURE_2D, null);
-  gl.activeTexture(gl.TEXTURE0);
-  gl.bindTexture(gl.TEXTURE_2D, null);
-  gl.bindBuffer(gl.ARRAY_BUFFER, null);
-  gl.useProgram(null);
 };
 
 const renderLoop = (now) => {
@@ -3108,8 +2532,6 @@ const renderLoop = (now) => {
     lastFrameTime = 0;
     return;
   }
-
-  baClickFx?.tick(now);
 
   const delta = lastFrameTime ? Math.min((now - lastFrameTime) / 1000, 0.1) : 0;
   lastFrameTime = now;
@@ -3121,117 +2543,54 @@ const renderLoop = (now) => {
   const canvasH = canvas ? canvas.height : windowOriginalHeight * renderScale;
   if (canvasW <= 0 || canvasH <= 0) return;
 
-  const usePostProcess = Boolean(postController && !postController.isBypassed());
-  bindActiveTarget(usePostProcess, canvasW, canvasH);
+  if (postController) {
+    postController.bindSceneTarget();
+  } else if (canvas) {
+    gl.viewport(0, 0, canvasW, canvasH);
+  }
   gl.clearColor(0, 0, 0.067, 1);
   gl.clear(gl.COLOR_BUFFER_BIT);
 
-  if (activeCharacter && activeCharacter.spineStudent) {
-    activeCharacter.updateScheduledEffects(delta);
+  if (!activeCharacter || !activeCharacter.spineStudent) {
+    if (postController) {
+      postController.renderToScreen();
+    }
+    return;
+  }
 
-    const layers = activeCharacter.sortedLayers;
-    for (let i = 0; i < layers.length; i++) {
-      const layer = layers[i];
-      if (!layer || !layer.visible) continue;
-      const {
-        skeleton,
-        state,
-        mvp,
-        beforeUpdateWorldTransforms,
-        isPma,
-        stencilMask,
-      } = layer;
-      state.update(delta);
-      if (typeof skeleton.update === "function") {
-        skeleton.update(delta);
-      }
-      if (layer === activeCharacter.spineStudent) {
-        clearAppliedTouchOffset();
-      }
-      state.apply(skeleton);
-      if (typeof beforeUpdateWorldTransforms === "function") {
-        beforeUpdateWorldTransforms(delta);
-      }
-      if (spine.Physics) {
-        skeleton.updateWorldTransform(spine.Physics.update);
-      } else {
-        skeleton.updateWorldTransform();
-      }
+  activeCharacter.updateScheduledEffects(delta);
 
-      const maskRes = stencilMask ? ensureSoftMask(canvasW, canvasH) : null;
-      const sm = maskRes ? maskRes.sm : null;
-      if (maskRes?.changed) bindActiveTarget(usePostProcess, canvasW, canvasH);
-      if (!stencilMask || !sm) {
-        shader.bind();
-        shader.setUniformi(spine.Shader.SAMPLER, 0);
-        shader.setUniform4x4f(spine.Shader.MVP_MATRIX, mvp.values);
-
-        batcher.begin(shader);
-        skeletonRenderer.premultipliedAlpha = Boolean(isPma);
-        skeletonRenderer.draw(batcher, skeleton);
-        batcher.end();
-        shader.unbind();
-      } else {
-        const origDrawOrder = skeleton.drawOrder;
-        const scratch = stencilMask.scratchOrder;
-        drawSlotRange(
-          skeleton,
-          mvp,
-          isPma,
-          origDrawOrder,
-          scratch,
-          0,
-          stencilMask.bgLightStart - 1,
-        );
-        drawMaskedRange(
-          sm,
-          usePostProcess,
-          canvasW,
-          canvasH,
-          skeleton,
-          mvp,
-          isPma,
-          origDrawOrder,
-          scratch,
-          stencilMask.bgMaskIdx,
-          stencilMask.bgLightStart,
-          stencilMask.bgLightEnd,
-        );
-        drawMaskedRange(
-          sm,
-          usePostProcess,
-          canvasW,
-          canvasH,
-          skeleton,
-          mvp,
-          isPma,
-          origDrawOrder,
-          scratch,
-          stencilMask.chaMaskIdx,
-          stencilMask.chaLightStart,
-          stencilMask.chaLightEnd,
-        );
-        drawSlotRange(
-          skeleton,
-          mvp,
-          isPma,
-          origDrawOrder,
-          scratch,
-          stencilMask.chaMaskIdx + 1,
-          origDrawOrder.length - 1,
-        );
-      }
+  const layers = activeCharacter.sortedLayers;
+  for (let i = 0; i < layers.length; i++) {
+    const layer = layers[i];
+    if (!layer || !layer.visible) continue;
+    const { skeleton, state, mvp, beforeUpdateWorldTransforms } = layer;
+    state.update(delta);
+    state.apply(skeleton);
+    if (typeof beforeUpdateWorldTransforms === "function") {
+      beforeUpdateWorldTransforms();
+    }
+    if (spine.Physics) {
+      skeleton.updateWorldTransform(spine.Physics.update);
+    } else {
+      skeleton.updateWorldTransform();
     }
 
-    updateCameraMaskLag(delta, activeCharInfo.value);
+    shader.bind();
+    shader.setUniformi(spine.Shader.SAMPLER, 0);
+    shader.setUniform4x4f(spine.Shader.MVP_MATRIX, mvp.values);
+
+    batcher.begin(shader);
+    skeletonRenderer.draw(batcher, skeleton);
+    batcher.end();
+    shader.unbind();
   }
 
-  if (usePostProcess) {
+  updateCameraMaskLag(delta, activeCharInfo.value);
+
+  if (postController) {
     postController.renderToScreen();
   }
-
-  bokehLayerRef.value?.tick(now, delta);
-  glitterLayerRef.value?.tick(now, delta);
 };
 
 const initWebGL = () => {
@@ -3240,7 +2599,7 @@ const initWebGL = () => {
     throw new Error("Canvas element not found.");
   }
 
-  renderScale = Math.min(window.devicePixelRatio || 1, 1.25);
+  renderScale = window.devicePixelRatio || 1;
   canvas.width = Math.round(windowOriginalWidth * renderScale);
   canvas.height = Math.round(windowOriginalHeight * renderScale);
 
@@ -3248,7 +2607,6 @@ const initWebGL = () => {
     alpha: false,
     premultipliedAlpha: false,
     antialias: true,
-    stencil: false,
     preserveDrawingBuffer: false,
     powerPreference: "high-performance",
   };
@@ -3263,8 +2621,7 @@ const initWebGL = () => {
   shader = spine.Shader.newTwoColoredTextured(gl);
   batcher = new spine.PolygonBatcher(gl);
   skeletonRenderer = new spine.SkeletonRenderer(gl);
-  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-  if (spine.GLTexture) spine.GLTexture.DISABLE_UNPACK_PREMULTIPLIED_ALPHA_WEBGL = true;
+  skeletonRenderer.premultipliedAlpha = false;
   assetManager = new spine.AssetManager(gl);
 
   gl.viewport(0, 0, canvas.width, canvas.height);
@@ -3274,14 +2631,14 @@ const initWebGL = () => {
   isDragging = false;
   canvas.addEventListener("pointerdown", onCanvasPointerDown);
   canvas.addEventListener("pointermove", onCanvasPointerMove);
-  window.addEventListener("pointerup", endTouchInteraction);
-  window.addEventListener("pointercancel", endTouchInteraction);
+  canvas.addEventListener("pointerup", endTouchInteraction);
+  canvas.addEventListener("pointerleave", endTouchInteraction);
 
   lastFrameTime = 0;
   animationFrameId = requestAnimationFrame(renderLoop);
 };
 
-const wpListener = {
+window.wallpaperPropertyListener = {
   applyUserProperties: function (properties) {
     if (properties.ba_click_fx?.value !== undefined) {
       userConfig.baClickFx = Boolean(properties.ba_click_fx.value);
@@ -3298,10 +2655,7 @@ const wpListener = {
       userConfig.baClickFxTrail = Boolean(properties.ba_click_fx_trail.value);
     if (properties.edit_mode?.value !== undefined) {
       userConfig.editMode = properties.edit_mode.value;
-      disableTouchEvent =
-        userConfig.editMode ||
-        Boolean(currentTalkAnim) ||
-        !activeCharacter?.hasStartedIdle;
+      disableTouchEvent = userConfig.editMode;
       syncBaClickFx();
       if (activeCharacter) {
         if (userConfig.editMode) {
@@ -3364,23 +2718,8 @@ const wpListener = {
     if (properties.glitter_opacity?.value !== undefined) {
       userConfig.glitterOpacity = properties.glitter_opacity.value;
     }
-    const ppPropMap = {
-      pp_chromatic_aberration: "ppChromaticAberration",
-      pp_color_adjustments: "ppColorAdjustments",
-      pp_depth_of_field: "ppDepthOfField",
-      pp_lift_gamma_gain: "ppLiftGammaGain",
-      pp_panini_projection: "ppPaniniProjection",
-    };
-    let ppChanged = false;
-    for (const [propKey, cfgKey] of Object.entries(ppPropMap)) {
-      if (properties[propKey]?.value !== undefined) {
-        userConfig[cfgKey] = Boolean(properties[propKey].value);
-        ppChanged = true;
-      }
-    }
-    if (ppChanged) syncPostProcessToggles();
     if (activeCharacter) {
-      activeCharacter.updateTransformAndBounds({ preserveSubtitle: true });
+      activeCharacter.updateTransformAndBounds();
       activeCharacter.updateAudioVolumes();
     }
   },
@@ -3389,7 +2728,6 @@ const wpListener = {
     syncPauseState();
   },
 };
-window.wallpaperPropertyListener = wpListener;
 
 const isInteractionReady = () => {
   if (!activeCharacter || userConfig.editMode || disableTouchEvent) return false;
@@ -3440,7 +2778,7 @@ const setBonePosition = (ev) => {
       } else {
         currentTouchBoneInfo = [
           value.controlBone || value.bone,
-          { x: pointx, y: pointy },
+          { x: value.point.x, y: value.point.y },
           pointx,
           pointy,
           actionKey,
@@ -3456,7 +2794,7 @@ const setBonePosition = (ev) => {
     activeCharacter.stopIdleR();
     currentTouchBoneInfo = [
       lookEntry.controlBone || lookEntry.bone,
-      { x: pointx, y: pointy },
+      { x: lookEntry.point.x, y: lookEntry.point.y },
       pointx,
       pointy,
       "look",
@@ -3466,21 +2804,7 @@ const setBonePosition = (ev) => {
 };
 
 const handleResize = () => {
-  windowOriginalWidth = Math.max(1, window.innerWidth);
-  windowOriginalHeight = Math.max(1, window.innerHeight);
-  renderScale = Math.min(window.devicePixelRatio || 1, 1.25);
-  const w = Math.max(1, Math.round(windowOriginalWidth * renderScale));
-  const h = Math.max(1, Math.round(windowOriginalHeight * renderScale));
-  const canvas = canvasRef.value;
-  if (canvas) {
-    canvas.width = w;
-    canvas.height = h;
-  }
-  if (gl) {
-    gl.viewport(0, 0, w, h);
-  }
-  postController?.resize?.(w, h);
-  activeCharacter?.updateTransformAndBounds();
+  window.location.reload();
 };
 
 const handleVisibilityChange = () => {
@@ -3491,7 +2815,6 @@ const handleVisibilityChange = () => {
 watch(
   () => props.currentPlay,
   async (newPlay) => {
-    if (!playRule || !infoMap) return;
     await loadActiveCharacter(newPlay);
   },
 );
@@ -3505,8 +2828,6 @@ onMounted(async () => {
   window.addEventListener("pointerup", handleBaClickPointerUp);
   window.addEventListener("pointercancel", handleBaClickPointerUp);
   initWebGL();
-  window.addEventListener("resize", handleResize);
-  document.addEventListener("visibilitychange", handleVisibilityChange);
   await fetchData();
   if (isUnmounted) return;
 
@@ -3521,14 +2842,12 @@ onMounted(async () => {
     console.warn("[ba-click-fx] initialization skipped", error);
     destroyBaClickFx();
   }
+  window.addEventListener("resize", handleResize);
+  document.addEventListener("visibilitychange", handleVisibilityChange);
 });
 
 onUnmounted(() => {
   isUnmounted = true;
-  characterLoadToken += 1;
-  if (window.wallpaperPropertyListener === wpListener) {
-    delete window.wallpaperPropertyListener;
-  }
   window.removeEventListener("resize", handleResize);
   window.removeEventListener("resize", handleBaClickResize);
   window.removeEventListener("pointerdown", handleBaClickPointerDown);
@@ -3544,9 +2863,9 @@ onUnmounted(() => {
   if (canvas) {
     canvas.removeEventListener("pointerdown", onCanvasPointerDown);
     canvas.removeEventListener("pointermove", onCanvasPointerMove);
+    canvas.removeEventListener("pointerup", endTouchInteraction);
+    canvas.removeEventListener("pointerleave", endTouchInteraction);
   }
-  window.removeEventListener("pointerup", endTouchInteraction);
-  window.removeEventListener("pointercancel", endTouchInteraction);
 
   if (animationFrameId !== null) {
     cancelAnimationFrame(animationFrameId);
@@ -3572,7 +2891,6 @@ onUnmounted(() => {
     shader.dispose?.();
     shader = null;
   }
-  disposeSoftMask();
   if (batcher) {
     batcher.dispose?.();
     batcher = null;
@@ -3609,7 +2927,6 @@ onUnmounted(() => {
 
   <!-- Layer Bokeh Mandiri + Kuas Spawn Mask & Seed Debugger (Tekan B saat dev) -->
   <BokehLayer
-    ref="bokehLayerRef"
     :elapsed-time="bokehElapsedTime"
     :character-sid="activeCharSid"
     :character-info="activeCharInfo"
@@ -3617,13 +2934,11 @@ onUnmounted(() => {
     :user-config="userConfig"
     :fade-out-amount="effectFadeAmount"
     :mask-offset="maskLagOffset"
-    :paused="isPaused"
     :debug-mode="IS_DEV ? userConfig.debugShowDragArea : false"
     @update:debug-scale="bokehDebugScale = $event"
   />
 
   <GlitterLayer
-    ref="glitterLayerRef"
     :elapsed-time="bokehElapsedTime"
     :character-sid="activeCharSid"
     :character-info="activeCharInfo"
@@ -3631,7 +2946,6 @@ onUnmounted(() => {
     :user-config="userConfig"
     :fade-out-amount="effectFadeAmount"
     :mask-offset="maskLagOffset"
-    :paused="isPaused"
     :debug-mode="IS_DEV ? userConfig.debugShowDragArea : false"
     :style="
       bokehDebugScale !== 1
