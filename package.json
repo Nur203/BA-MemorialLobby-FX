@@ -8,7 +8,8 @@
     "dev": "vite",
     "sync:project": "node scripts/sync-project-json.mjs",
     "build": "node scripts/sync-project-json.mjs && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "inspect:skel": "node scripts/inspect-skel.mjs"
   },
   "dependencies": {
     "@fontsource/noto-sans": "^5.3.0",

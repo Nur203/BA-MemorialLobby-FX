@@ -138,6 +138,47 @@
         "text": "Voice Volume",
         "type": "slider",
         "value": 30
+      },
+      "pp_header": {
+        "index": 15,
+        "order": 115,
+        "text": "Post Process",
+        "type": "text"
+      },
+      "pp_chromatic_aberration": {
+        "index": 16,
+        "order": 116,
+        "text": "Chromatic Aberration",
+        "type": "bool",
+        "value": true
+      },
+      "pp_color_adjustments": {
+        "index": 17,
+        "order": 117,
+        "text": "Color Adjustments",
+        "type": "bool",
+        "value": true
+      },
+      "pp_depth_of_field": {
+        "index": 18,
+        "order": 118,
+        "text": "Depth of Field",
+        "type": "bool",
+        "value": true
+      },
+      "pp_lift_gamma_gain": {
+        "index": 19,
+        "order": 119,
+        "text": "Lift Gamma Gain",
+        "type": "bool",
+        "value": true
+      },
+      "pp_panini_projection": {
+        "index": 20,
+        "order": 120,
+        "text": "Panini Projection",
+        "type": "bool",
+        "value": true
       }
     }
   },
