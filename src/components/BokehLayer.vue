@@ -28,6 +28,7 @@ const IS_DEV = import.meta.env.DEV;
 
 const BOKEH_LAYER_CONFIG = {
   seed: 2026,
+  crossLayerMinDist: 0.75,
   timeline: {
     zoomStart: 4.5,
     zoomEnd: 15.5,
@@ -118,7 +119,8 @@ const BOKEH_LAYER_CONFIG = {
   },
 };
 
-const MANUAL_PHASE = "duringZoom";
+const DEFAULT_MANUAL_PHASE = "duringZoom";
+const DEFAULT_CROSS_LAYER_MIN_DIST = 0.75;
 const MANUAL_STORAGE_PREFIX = "ba_bokeh_manual_v1_";
 
 const bokehCanvasRef = ref(null);
@@ -139,6 +141,7 @@ const debugState = reactive({
   statusMsg: "",
   manualMode: null,
   manualPoints: [],
+  crossLayerMinDist: BOKEH_LAYER_CONFIG.crossLayerMinDist,
   phaseSpacing: {
     large: { beforeZoom: null, duringZoom: null, afterZoom: null },
     small: { beforeZoom: null, duringZoom: null, afterZoom: null },
@@ -193,6 +196,11 @@ let viewW = window.innerWidth;
 let viewH = window.innerHeight;
 
 const bokehPools = {
+  large: { beforeZoom: [], duringZoom: [], afterZoom: [] },
+  small: { beforeZoom: [], duringZoom: [], afterZoom: [] },
+};
+
+const manualPointsByLayerPhase = {
   large: { beforeZoom: [], duringZoom: [], afterZoom: [] },
   small: { beforeZoom: [], duringZoom: [], afterZoom: [] },
 };
@@ -402,18 +410,32 @@ const saveMasksToLocalStorage = () => {
   maskStore.saveToLocalStorage(props.characterSid);
 };
 
+const syncManualPointBuckets = () => {
+  for (const layerKey of ["large", "small"]) {
+    for (const phaseKey of PHASES) {
+      manualPointsByLayerPhase[layerKey][phaseKey].length = 0;
+    }
+  }
+  for (const pt of debugState.manualPoints) {
+    manualPointsByLayerPhase[pt.layer][pt.phase].push(pt);
+  }
+};
+
 const normalizeManualPoints = (raw) => {
   if (!Array.isArray(raw)) return [];
+  const validPhases = new Set(PHASES);
   return raw
-    .filter(
-      (pt) =>
-        pt &&
-        (pt.phase || MANUAL_PHASE) === MANUAL_PHASE &&
+    .filter((pt) => {
+      if (!pt) return false;
+      const phase = pt.phase || DEFAULT_MANUAL_PHASE;
+      return (
+        validPhases.has(phase) &&
         Number.isFinite(Number(pt.x)) &&
-        Number.isFinite(Number(pt.y)),
-    )
+        Number.isFinite(Number(pt.y))
+      );
+    })
     .map((pt) => ({
-      phase: MANUAL_PHASE,
+      phase: pt.phase || DEFAULT_MANUAL_PHASE,
       layer: pt.layer === "small" ? "small" : "large",
       x: clamp(Number(pt.x), 0, 1),
       y: clamp(Number(pt.y), 0, 1),
@@ -446,23 +468,27 @@ const loadManualPointsForCharacter = () => {
       : (props.effectConfig?.manualPositions ??
         props.characterInfo?.bokehManualPositions);
   debugState.manualPoints = normalizeManualPoints(src);
+  syncManualPointBuckets();
 };
 
 const setManualMode = (mode) => {
   if (!IS_DEV) return;
   debugState.manualMode = debugState.manualMode === mode ? null : mode;
   if (debugState.manualMode) {
-    debugState.activeMaskPhase = MANUAL_PHASE;
-    debugState.phaseLock = MANUAL_PHASE;
+    debugState.phaseLock = debugState.activeMaskPhase;
   }
 };
 
 const clearManualPoints = () => {
   if (!IS_DEV) return;
-  debugState.manualPoints = [];
+  const phase = debugState.activeMaskPhase;
+  debugState.manualPoints = debugState.manualPoints.filter(
+    (pt) => pt.phase !== phase,
+  );
+  syncManualPointBuckets();
   saveManualPointsToLocalStorage();
   rebuildAllBokehPools();
-  flashStatus("Manual bokeh (duringZoom) cleared");
+  flashStatus(`Manual bokeh (${phase}) cleared`);
 };
 
 const loadMasksForCharacter = async (isStale) => {
@@ -517,8 +543,9 @@ const onDebugPointerDown = (e) => {
     const camX = props.maskOffset?.x ?? 0;
     const camY = props.maskOffset?.y ?? 0;
     const camScale = Math.max(0.05, props.maskOffset?.scale ?? 1);
+    const phase = debugState.activeMaskPhase;
     const layer = e.shiftKey ? "small" : "large";
-    const cfg = getMergedPhaseConfig(layer, MANUAL_PHASE);
+    const cfg = getMergedPhaseConfig(layer, phase);
     const midDepth = (cfg.minDepth + cfg.maxDepth) * 0.5;
 
     if (debugState.manualMode === "place") {
@@ -529,24 +556,27 @@ const onDebugPointerDown = (e) => {
       const fx = 0.5 + (worldNx - 0.5 - camX) / camScale;
       const fy = 0.5 + (worldNy - 0.5 - camY) / camScale;
       const userZoom = (props.userConfig?.l2dScale || 0.8) / 0.8;
-      const zoomDelta = clamp(userZoom + 0.15, 0.65, 3.5) - 1.0;
+      const phaseZoomBoost =
+        phase === "afterZoom" ? 0.25 : phase === "duringZoom" ? 0.15 : 0;
+      const zoomDelta = clamp(userZoom + phaseZoomBoost, 0.65, 3.5) - 1.0;
       const posSpread = 1.0 + zoomDelta * (1.05 - midDepth) * 0.25;
       debugState.manualPoints.push({
-        phase: MANUAL_PHASE,
+        phase,
         layer,
         x: clamp(0.5 + (fx - 0.5) / posSpread, 0.002, 0.998),
         y: clamp(0.5 + (fy - 0.5) / posSpread, 0.002, 0.998),
       });
+      syncManualPointBuckets();
       saveManualPointsToLocalStorage();
       rebuildAllBokehPools();
     } else if (debugState.manualMode === "delete") {
       let bestIdx = -1;
       let bestDist = 28;
       let layerIdx = 0;
-      const pool = bokehPools[layer][MANUAL_PHASE] || [];
+      const pool = bokehPools[layer][phase] || [];
       for (let i = 0; i < debugState.manualPoints.length; i++) {
         const pt = debugState.manualPoints[i];
-        if (pt.layer !== layer) continue;
+        if (pt.phase !== phase || pt.layer !== layer) continue;
         const depth = pool[layerIdx]?.depth ?? midDepth;
         layerIdx++;
         const proj = getProjectedBokehCircle(
@@ -554,7 +584,7 @@ const onDebugPointerDown = (e) => {
           pt.y,
           1,
           depth,
-          MANUAL_PHASE,
+          phase,
         );
         const wx = 0.5 + (proj.fx - 0.5) * camScale + camX;
         const wy = 0.5 + (proj.fy - 0.5) * camScale + camY;
@@ -568,6 +598,7 @@ const onDebugPointerDown = (e) => {
       }
       if (bestIdx !== -1) {
         debugState.manualPoints.splice(bestIdx, 1);
+        syncManualPointBuckets();
         saveManualPointsToLocalStorage();
         rebuildAllBokehPools();
       }
@@ -690,7 +721,36 @@ const getBokehOpacityScale = (layerKey, phaseKey) => {
   );
 };
 
+const getConfiguredCrossLayerMinDist = () => {
+  const raw =
+    props.effectConfig?.crossLayerMinDist ??
+    props.characterInfo?.bokehCrossLayerMinDist;
+  return clamp(
+    raw !== null && raw !== undefined && raw !== "" && Number.isFinite(Number(raw))
+      ? Number(raw)
+      : DEFAULT_CROSS_LAYER_MIN_DIST,
+    0,
+    1.5,
+  );
+};
+
+const getCrossLayerMinDist = () =>
+  IS_DEV ? debugState.crossLayerMinDist : getConfiguredCrossLayerMinDist();
+
+const setCrossLayerMinDist = (val) => {
+  if (!IS_DEV) return;
+  debugState.crossLayerMinDist = clamp(
+    val !== null && val !== undefined && val !== "" && Number.isFinite(Number(val))
+      ? Number(val)
+      : DEFAULT_CROSS_LAYER_MIN_DIST,
+    0,
+    1.5,
+  );
+  rebuildAllBokehPools();
+};
+
 const syncDebugScaleConfig = () => {
+  debugState.crossLayerMinDist = getConfiguredCrossLayerMinDist();
   for (const layerKey of ["large", "small"]) {
     for (const phaseKey of PHASES) {
       const sz = getConfiguredScale("sizeScale", layerKey, phaseKey);
@@ -766,6 +826,7 @@ const copyBokehJsonConfig = async () => {
   const sid = props.characterSid || "default";
   const snippet = {
     seed: debugState.seed,
+    crossLayerMinDist: Number(getCrossLayerMinDist().toFixed(2)),
     ringCenter: getMergedPhaseConfig("large", "beforeZoom").ringCenter,
     ringFalloff: getMergedPhaseConfig("large", "beforeZoom").ringFalloff,
     timeline: getBokehTimelineConfig(),
@@ -1093,6 +1154,21 @@ const randomizeSingleBokeh = (
     }
   }
 
+  const crossLayerMinDist = layerKey === "small" ? getCrossLayerMinDist() : 0;
+  const largeObstacles = [];
+  if (crossLayerMinDist > 0) {
+    const largePool = bokehPools.large?.[phaseKey] || [];
+    for (const other of largePool) {
+      if (other && !other.hidden && other.normX >= 0) {
+        largeObstacles.push({
+          x: other.normX * screenW,
+          y: other.normY * screenH,
+          r: other.radius,
+        });
+      }
+    }
+  }
+
   const spacingRatio = cfg.minSpacingRatio;
   const sampleStep = Math.max(1, Math.floor(phasePoints.length / 260));
   const startOffset = Math.floor(rng() * sampleStep);
@@ -1124,11 +1200,11 @@ const randomizeSingleBokeh = (
 
     if (fittedR <= 0) continue;
 
+    const cx = candX * screenW;
+    const cy = candY * screenH;
     let minClearance = Infinity;
     let nearestDist = Infinity;
     if (neighbors.length > 0) {
-      const cx = candX * screenW;
-      const cy = candY * screenH;
       for (const other of neighbors) {
         const ox = other.normX * screenW;
         const oy = other.normY * screenH;
@@ -1137,6 +1213,18 @@ const randomizeSingleBokeh = (
         const minRequiredDist = (fittedR + other.radius) * spacingRatio;
         const clearance = dist - minRequiredDist;
         if (clearance < minClearance) minClearance = clearance;
+      }
+    }
+
+    let crossLayerBlocked = false;
+    let crossLayerClearance = Infinity;
+    if (largeObstacles.length > 0) {
+      for (const lo of largeObstacles) {
+        const dist = Math.hypot(cx - lo.x, cy - lo.y);
+        const minReq = (fittedR + lo.r) * crossLayerMinDist;
+        const clearance = dist - minReq;
+        if (clearance < crossLayerClearance) crossLayerClearance = clearance;
+        if (dist < minReq) crossLayerBlocked = true;
       }
     }
 
@@ -1151,6 +1239,8 @@ const randomizeSingleBokeh = (
       radius: fittedR,
       minClearance,
       nearestDist,
+      crossLayerBlocked,
+      crossLayerClearance,
       score,
     });
   }
@@ -1165,11 +1255,29 @@ const randomizeSingleBokeh = (
     return p;
   }
 
+  const spaciousNonOverlapping = validCandidates.filter(
+    (c) => !c.crossLayerBlocked && c.minClearance >= 0,
+  );
+  const nonOverlapping =
+    spaciousNonOverlapping.length > 0
+      ? spaciousNonOverlapping
+      : validCandidates.filter((c) => !c.crossLayerBlocked);
   const spaciousCandidates = validCandidates.filter((c) => c.minClearance >= 0);
   const poolToPick =
-    spaciousCandidates.length > 0 ? spaciousCandidates : validCandidates;
+    nonOverlapping.length > 0
+      ? nonOverlapping
+      : spaciousCandidates.length > 0
+        ? spaciousCandidates
+        : validCandidates;
 
-  poolToPick.sort((a, b) => b.score - a.score);
+  if (nonOverlapping.length === 0 && largeObstacles.length > 0) {
+    poolToPick.sort(
+      (a, b) =>
+        b.crossLayerClearance - a.crossLayerClearance || b.score - a.score,
+    );
+  } else {
+    poolToPick.sort((a, b) => b.score - a.score);
+  }
   const topK = Math.min(4, poolToPick.length);
   const chosen = poolToPick[Math.floor(rng() * topK)];
 
@@ -1188,42 +1296,117 @@ const randomizeSingleBokeh = (
   return p;
 };
 
+const initManualBokeh = (
+  p,
+  pt,
+  cfg,
+  idx,
+  usedManualCount,
+  phaseKey,
+  layerKey,
+  preserveLife = false,
+) => {
+  p.slotIndex = idx;
+  p.cycle = p.cycle || 1;
+  const phaseHash =
+    phaseKey === "duringZoom" ? 31 : phaseKey === "afterZoom" ? 73 : 11;
+  const layerHash = layerKey === "small" ? 53 : 17;
+  const seedVal =
+    Number(debugState.seed || 2026) +
+    phaseHash * 1009 +
+    layerHash * 433 +
+    idx * 271 +
+    p.cycle * 7919;
+  const rng = createSeededRandom(seedVal);
+  const rand = cfg.randomness;
+
+  const midRadius = (cfg.minRadius + cfg.maxRadius) * 0.5;
+  const halfSpan = (cfg.maxRadius - cfg.minRadius) * 0.5;
+  const radiusVal =
+    midRadius + (rng() * 2 - 1) * halfSpan * Math.min(rand, 1.5);
+  const sizeScale = getBokehSizeScale(layerKey, phaseKey);
+  const strictMinRadius = Math.max(4, cfg.minRadius) * renderScale * sizeScale;
+  const strictMaxRadius = Math.max(
+    strictMinRadius,
+    cfg.maxRadius * renderScale * sizeScale,
+  );
+  const targetRadius = clamp(
+    radiusVal * renderScale * sizeScale,
+    strictMinRadius,
+    strictMaxRadius,
+  );
+
+  p.isManual = true;
+  p.hidden = false;
+  p.normX = pt.x;
+  p.normY = pt.y;
+  p.depth = (cfg.minDepth + cfg.maxDepth) * 0.5;
+  p.targetRadius = targetRadius;
+  p.radius = targetRadius;
+  p.vx = 0;
+  p.vy = 0;
+
+  const alphaJitter = 1 + (rng() * 2 - 1) * 0.3 * Math.min(rand, 1.5);
+  p.alphaFactor = clamp(alphaJitter, 0.3, 1.45);
+  const durJitter = 1 + (rng() * 2 - 1) * 0.3 * Math.min(rand, 1.5);
+  const dur = Math.max(1.5, cfg.duration * clamp(durJitter, 0.5, 1.65));
+  p.duration = dur;
+  if (!preserveLife) {
+    p.life = ((idx + 0.5) / Math.max(1, usedManualCount)) * dur;
+  }
+  return p;
+};
+
 const syncLayerPhasePool = (layerKey, phaseKey, cfg) => {
   const pool = bokehPools[layerKey][phaseKey];
-  const pts =
-    phaseKey === MANUAL_PHASE
-      ? debugState.manualPoints.filter((pt) => pt.layer === layerKey)
-      : [];
-  const targetCount =
-    phaseKey === MANUAL_PHASE ? Math.max(cfg.count, pts.length) : cfg.count;
+  const pts = manualPointsByLayerPhase[layerKey][phaseKey];
+  const targetCount = cfg.count;
+  const usedManualCount = Math.min(targetCount, pts.length);
+
   while (pool.length < targetCount) {
     const idx = pool.length;
-    pool.push(
-      randomizeSingleBokeh({ slotIndex: idx }, cfg, true, phaseKey, layerKey),
-    );
+    if (idx < usedManualCount) {
+      pool.push(
+        initManualBokeh(
+          {},
+          pts[idx],
+          cfg,
+          idx,
+          usedManualCount,
+          phaseKey,
+          layerKey,
+          false,
+        ),
+      );
+    } else {
+      pool.push(
+        randomizeSingleBokeh({ slotIndex: idx }, cfg, true, phaseKey, layerKey),
+      );
+    }
   }
   if (pool.length > targetCount) {
     pool.length = targetCount;
   }
   for (let i = 0; i < pool.length; i++) {
     const p = pool[i];
-    if (i < pts.length) {
-      const wasManual = p.isManual;
-      p.isManual = true;
-      p.depth = (cfg.minDepth + cfg.maxDepth) * 0.5;
-      p.normX = pts[i].x;
-      p.normY = pts[i].y;
-      p.hidden = false;
-      p.vx = 0;
-      p.vy = 0;
-      if (p.targetRadius) p.radius = p.targetRadius;
-      if (!wasManual) {
-        const dur = p.duration || cfg.duration || 4;
-        p.duration = dur;
-        p.life = ((i + 0.5) / Math.max(1, pts.length)) * dur;
+    if (i < usedManualCount) {
+      const pt = pts[i];
+      if (!p.isManual || p.normX !== pt.x || p.normY !== pt.y) {
+        initManualBokeh(
+          p,
+          pt,
+          cfg,
+          i,
+          usedManualCount,
+          phaseKey,
+          layerKey,
+          p.isManual,
+        );
       }
-    } else {
+    } else if (p.isManual) {
       p.isManual = false;
+      p.slotIndex = i;
+      randomizeSingleBokeh(p, cfg, true, phaseKey, layerKey);
     }
   }
 };
@@ -1771,6 +1954,7 @@ defineExpose({
       @export-mask="exportActiveMaskPng"
       @set-manual-mode="setManualMode"
       @clear-manual="clearManualPoints"
+      @set-cross-layer-min-dist="setCrossLayerMinDist"
       @rebuild-pools="rebuildAllBokehPools"
       @step-seed="stepSeed"
       @reroll-seed="rerollSeed"

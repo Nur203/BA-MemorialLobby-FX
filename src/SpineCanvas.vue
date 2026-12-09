@@ -911,8 +911,8 @@ const displayedSubtitleLines = computed(() => {
     .filter(Boolean);
   if (userConfig.editMode && activeLines.length === 0) {
     return [
-      "— You waited for me, Sensei!",
-      "— I can't believe you really kept waiting for me here...",
+      "You waited for me, Sensei!",
+      "I can't believe you really kept waiting for me here...",
     ];
   }
   return activeLines;
@@ -1032,12 +1032,11 @@ const clearSubtitle = () => {
 };
 
 const formatSubtitleLine = (text) => {
-  const trimmed = String(text ?? "").trim();
-  if (!trimmed) return "";
-  if (trimmed.startsWith("—") || trimmed.startsWith("-")) {
-    return trimmed;
-  }
-  return `— ${trimmed}`;
+  return String(text ?? "")
+    .replace(/\\n/g, "\n")
+    .replace(/\r\n?/g, "\n")
+    .trim()
+    .replace(/^[—-]\s*/, "");
 };
 
 const showSubtitle = (entryOrText, options = {}) => {
@@ -3700,7 +3699,8 @@ onUnmounted(() => {
         class="vn-subtitle-line"
         :style="subtitleTextStyle"
       >
-        {{ line }}
+        <span class="subtitle-dash">—</span>
+        <span class="subtitle-text">{{ line }}</span>
       </div>
     </div>
   </transition>
@@ -3870,6 +3870,9 @@ onUnmounted(() => {
 }
 
 .vn-subtitle-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.35em;
   font-family: "Noto Sans";
   font-weight: 500;
   line-height: 1.42;
@@ -3878,6 +3881,14 @@ onUnmounted(() => {
   text-shadow:
     0 1px 3px rgba(0, 0, 0, 0.92),
     0 0 8px rgba(0, 0, 0, 0.65);
+}
+
+.subtitle-dash {
+  flex-shrink: 0;
+}
+
+.subtitle-text {
+  white-space: pre-line;
 }
 
 .vn-subtitle-line + .vn-subtitle-line {

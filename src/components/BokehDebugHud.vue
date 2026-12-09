@@ -30,6 +30,7 @@ const emit = defineEmits([
   "setSizeScale",
   "setOpacityScale",
   "resetPhaseScales",
+  "setCrossLayerMinDist",
 ]);
 
 const IS_DEV = import.meta.env.DEV;
@@ -242,6 +243,23 @@ onUnmounted(() => {
       </div>
 
       <div class="hud-row">
+        <span class="layer-tag">
+          Cross-Layer Dist
+          <strong class="hud-num">{{
+            debugState.crossLayerMinDist.toFixed(2)
+          }}</strong>
+        </span>
+        <input
+          type="range"
+          min="0"
+          max="1.5"
+          step="0.05"
+          :value="debugState.crossLayerMinDist"
+          @input="emit('setCrossLayerMinDist', $event.target.value)"
+        />
+      </div>
+
+      <div class="hud-row">
         <button class="hud-btn full" @click="emit('copyMaskAll')">
           Copy Mask to All Phases
         </button>
@@ -363,9 +381,13 @@ onUnmounted(() => {
 
     <div class="hud-section">
       <div class="hud-label">
-        Manual Placement (During) (<span class="hud-num">{{
-          debugState.manualPoints.length
-        }}</span
+        Manual Placement ({{ debugState.activeMaskPhase }}) (<span
+          class="hud-num"
+          >{{
+            debugState.manualPoints.filter(
+              (p) => p.phase === debugState.activeMaskPhase,
+            ).length
+          }}</span
         >)
       </div>
       <div class="hud-row">
