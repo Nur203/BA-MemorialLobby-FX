@@ -1,0 +1,196 @@
+{
+  "contentrating": "Everyone",
+  "description": "Interactive [NAME] Memorial Lobby for Wallpaper Engine.\n\nFeatures:\n\nHeadpat Interaction\n\nEye Tracking\n\nTouch Dialogue & Lip-Sync\n\nAutomatic Idle Reaction\n\nSynced Visual Novel Subtitles (On/Off Toggle, Font Size, & Text Color)\n\nBokeh & Glitter Ambient Effects\n\nIndependent BGM & Voice Volume Controls\n\nCharacter Scale & X/Y Position Adjustment\n\nIn-Wallpaper Edit Mode (Move, Resize, & Rotate Hitboxes + Reposition Subtitles)",
+  "file": "index.html",
+  "general": {
+    "properties": {
+      "bgm_volume": {
+        "index": 2,
+        "max": 100,
+        "min": 0,
+        "order": 102,
+        "step": 1,
+        "text": "BGM Volume",
+        "type": "slider",
+        "value": 10
+      },
+      "bokeh_opacity": {
+        "index": 13,
+        "max": 1,
+        "min": 0,
+        "order": 113,
+        "step": 0.05,
+        "text": "Bokeh Opacity",
+        "type": "slider",
+        "value": 1
+      },
+      "bokeh_show": {
+        "index": 10,
+        "order": 110,
+        "text": "Show Bokeh Effect",
+        "type": "bool",
+        "value": true
+      },
+      "ba_click_fx": {
+        "index": 14,
+        "order": 114,
+        "text": "Enable BA Click Effects",
+        "type": "bool",
+        "value": true
+      },
+      "debug_mode": {
+        "index": 0,
+        "order": 100,
+        "text": "Debug Hitbox Area",
+        "type": "bool",
+        "value": false
+      },
+      "edit_mode": {
+        "index": 1,
+        "order": 101,
+        "text": "Edit Hitbox & Subtitle",
+        "type": "bool",
+        "value": false
+      },
+      "glitter_opacity": {
+        "index": 12,
+        "max": 1,
+        "min": 0,
+        "order": 112,
+        "step": 0.05,
+        "text": "Glitter Opacity",
+        "type": "slider",
+        "value": 1
+      },
+      "glitter_show": {
+        "index": 11,
+        "order": 111,
+        "text": "Show Glitter Effect",
+        "type": "bool",
+        "value": true
+      },
+      "l2d_offset_x": {
+        "index": 5,
+        "max": 1000,
+        "min": -1000,
+        "order": 105,
+        "step": 1,
+        "text": "Character Offset X",
+        "type": "slider",
+        "value": 0
+      },
+      "l2d_offset_y": {
+        "index": 6,
+        "max": 1000,
+        "min": -1000,
+        "order": 106,
+        "step": 1,
+        "text": "Character Offset Y",
+        "type": "slider",
+        "value": 50
+      },
+      "l2d_scale": {
+        "index": 4,
+        "max": 2,
+        "min": 0.5,
+        "order": 104,
+        "step": 0.01,
+        "text": "Character Scale",
+        "type": "slider",
+        "value": 0.8
+      },
+      "schemecolor": {
+        "order": 0,
+        "text": "ui_browse_properties_scheme_color",
+        "type": "color",
+        "value": "0 0 0"
+      },
+      "subtitle_color": {
+        "index": 9,
+        "order": 109,
+        "text": "Subtitle Text Color",
+        "type": "color",
+        "value": "0.96 0.96 0.97"
+      },
+      "subtitle_show": {
+        "index": 7,
+        "order": 107,
+        "text": "Show Subtitle",
+        "type": "bool",
+        "value": true
+      },
+      "subtitle_size": {
+        "index": 8,
+        "max": 48,
+        "min": 12,
+        "order": 108,
+        "step": 1,
+        "text": "Subtitle Font Size",
+        "type": "slider",
+        "value": 30
+      },
+      "voice_volume": {
+        "index": 3,
+        "max": 100,
+        "min": 0,
+        "order": 103,
+        "step": 1,
+        "text": "Voice Volume",
+        "type": "slider",
+        "value": 30
+      },
+      "pp_header": {
+        "index": 15,
+        "order": 115,
+        "text": "Post Process",
+        "type": "text"
+      },
+      "pp_chromatic_aberration": {
+        "index": 16,
+        "order": 116,
+        "text": "Chromatic Aberration",
+        "type": "bool",
+        "value": true
+      },
+      "pp_color_adjustments": {
+        "index": 17,
+        "order": 117,
+        "text": "Color Adjustments",
+        "type": "bool",
+        "value": true
+      },
+      "pp_depth_of_field": {
+        "index": 18,
+        "order": 118,
+        "text": "Depth of Field",
+        "type": "bool",
+        "value": true
+      },
+      "pp_lift_gamma_gain": {
+        "index": 19,
+        "order": 119,
+        "text": "Lift Gamma Gain",
+        "type": "bool",
+        "value": true
+      },
+      "pp_panini_projection": {
+        "index": 20,
+        "order": 120,
+        "text": "Panini Projection",
+        "type": "bool",
+        "value": false
+      }
+    }
+  },
+  "preview": "preview.gif",
+  "ratingsex": "none",
+  "ratingviolence": "none",
+  "snapshotformat": 2,
+  "snapshotoverlay": "",
+  "tags": [
+    "Anime"
+  ],
+  "title": "[NAME] Memorial Lobby",
+  "type": "web",
+  "version": 1
+}

@@ -1,0 +1,45 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules/
+.DS_Store
+Thumbs.db
+.env*
+dist/
+dist-ssr/
+coverage/
+*.local
+*.bak
+*.tmp
+*.old
+
+/cypress/videos/
+/cypress/screenshots/
+
+# Editor directories and files
+.vscode/
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+*.tsbuildinfo
+
+# Proprietary game assets
+# public/*.skel
+# public/*.atlas
+# public/*.png
+# public/bgm/
+# public/voice/
+# public/preview.gif
+# *.wav
+# *.mp3
+# *.mp4

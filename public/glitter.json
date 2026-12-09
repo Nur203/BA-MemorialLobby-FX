@@ -1,0 +1,43 @@
+{
+  "default": {
+    "seed": 79099,
+    "timeline": {
+      "zoomStart": 7.58,
+      "zoomEnd": 15.19
+    },
+    "masks": {
+      "beforeZoom": "./masks/default/glitter_beforeZoom.png",
+      "duringZoom": "./masks/default/glitter_duringZoom.png",
+      "afterZoom": "./masks/default/glitter_afterZoom.png"
+    },
+    "layers": {
+      "beforeZoom": {
+        "enabled": true,
+        "count": 50,
+        "minSize": 1,
+        "maxSize": 1.6,
+        "opacity": 0.65,
+        "speed": 0.007,
+        "twinkleSpeed": 1
+      },
+      "duringZoom": {
+        "enabled": true,
+        "count": 20,
+        "minSize": 1,
+        "maxSize": 1.6,
+        "opacity": 0.72,
+        "speed": 0.008,
+        "twinkleSpeed": 2.2
+      },
+      "afterZoom": {
+        "enabled": true,
+        "count": 90,
+        "minSize": 1,
+        "maxSize": 2.4,
+        "opacity": 0.7,
+        "speed": 0.009,
+        "twinkleSpeed": 1.5
+      }
+    }
+  }
+}

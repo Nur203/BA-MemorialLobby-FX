@@ -1,0 +1,84 @@
+{
+  "default": [
+    {
+      "anim": "Talk_01",
+      "file": "ch0379_memoriallobby_1_1.ogg",
+      "subtitle": "Ahh… a tank. It’s so cool and refreshing…"
+    },
+    {
+      "anim": "Talk_01",
+      "file": "ch0379_memoriallobby_1_2.ogg",
+      "subtitle": "The shade really is nice and cool…",
+      "append": true
+    },
+    {
+      "anim": "Talk_01",
+      "file": "ch0379_memoriallobby_1_3.ogg",
+      "subtitle": "What do you think of our secret base inside a tank, Sensei?"
+    },
+    {
+      "anim": "Talk_02",
+      "file": "ch0379_memoriallobby_2_1.ogg",
+      "subtitle": "…It’s very quiet, isn’t it?"
+    },
+    {
+      "anim": "Talk_02",
+      "file": "ch0379_memoriallobby_2_2.ogg",
+      "subtitle": "With the engine off, the armor absorbs the sounds around us.",
+      "append": true
+    },
+    {
+      "anim": "Talk_02",
+      "file": "ch0379_memoriallobby_2_3.ogg",
+      "subtitle": "It’s so quiet you can even hear your breathing and heartbeat…"
+    },
+    {
+      "anim": "Talk_03",
+      "file": "ch0379_memoriallobby_3_1.ogg",
+      "subtitle": "I love this place."
+    },
+    {
+      "anim": "Talk_03",
+      "file": "ch0379_memoriallobby_3_2.ogg",
+      "subtitle": "It feels as if we're the only two people in the world—",
+      "append": true
+    },
+    {
+      "anim": "Talk_03",
+      "file": "ch0379_memoriallobby_3_3.ogg",
+      "subtitle": "Ah, haha! It might not be very interesting spending time with an ordinary student like me, though..."
+    },
+    {
+      "anim": "Talk_04",
+      "file": "ch0379_memoriallobby_4_1.ogg",
+      "subtitle": "Huh? Ah, wait— Um, well…"
+    },
+    {
+      "anim": "Talk_04",
+      "file": "ch0379_memoriallobby_4_2.ogg",
+      "subtitle": "Ahaha… You’re always cheering me up, Sensei.",
+      "append": true
+    },
+    {
+      "anim": "Talk_04",
+      "file": "ch0379_memoriallobby_4_3.ogg",
+      "subtitle": "Oh, huh? It’s getting kind of hot in here! I-I hope the paint dries soon…"
+    },
+    {
+      "anim": "Talk_05",
+      "file": "ch0379_memoriallobby_5_1.ogg",
+      "subtitle": "(Th-the sound of my heart... What if sensei hears it?)"
+    },
+    {
+      "anim": "Talk_05",
+      "file": "ch0379_memoriallobby_5_2.ogg",
+      "subtitle": "(I should’ve played some music or started the engine...)",
+      "append": true
+    },
+    {
+      "anim": "Talk_05",
+      "file": "ch0379_memoriallobby_5_3.ogg",
+      "subtitle": "(Aww... this is so embarrassing...)"
+    }
+  ]
+}
