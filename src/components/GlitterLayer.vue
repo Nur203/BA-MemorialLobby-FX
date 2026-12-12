@@ -1,6 +1,7 @@
 <script setup>
 import { ref, reactive, watch, onMounted, onUnmounted } from "vue";
 import { clamp, loadImageCached, parseColorRgb } from "../js/effectUtils.js";
+import { saveDevFile, onDevJsonUpdate } from "../composables/useDevTools.js";
 
 const props = defineProps({
   elapsedTime: { type: Number, default: 0 },
@@ -485,6 +486,27 @@ const exportActiveMaskPng = () => {
   flashStatus(`Exported glitter_${phase}.png`);
 };
 
+const saveActiveMaskPng = async () => {
+  if (!IS_DEV) return;
+  const phase = debugState.activePhase;
+  const dataUrl = maskBuffers[phase].canvas.toDataURL("image/png");
+  const result = await saveDevFile(`masks/glitter_${phase}.png`, { dataUrl });
+  flashStatus(result.ok ? `Saved masks/glitter_${phase}.png` : `Save failed: ${result.error}`);
+};
+
+const saveAllMasksPng = async () => {
+  if (!IS_DEV) return;
+  for (const phase of PHASES) {
+    const dataUrl = maskBuffers[phase].canvas.toDataURL("image/png");
+    const result = await saveDevFile(`masks/glitter_${phase}.png`, { dataUrl });
+    if (!result.ok) {
+      flashStatus(`Save failed (${phase}): ${result.error}`);
+      return;
+    }
+  }
+  flashStatus("Saved all 3 glitter masks");
+};
+
 const EMPTY_OBJ = Object.freeze({});
 const reusableTimeline = { zoomStart: 4.5, zoomEnd: 15.5 };
 const reusablePhaseConfigs = {
@@ -631,29 +653,43 @@ const rerollGlitterSeed = () => {
   flashStatus(`Seed: ${debugState.seed}`);
 };
 
+const buildGlitterJsonConfig = () => ({
+  seed: debugState.seed,
+  timeline: getTimeline(),
+  masks: {
+    beforeZoom: "./masks/glitter_beforeZoom.png",
+    duringZoom: "./masks/glitter_duringZoom.png",
+    afterZoom: "./masks/glitter_afterZoom.png",
+  },
+  layers: {
+    beforeZoom: getPhaseConfig("beforeZoom"),
+    duringZoom: getPhaseConfig("duringZoom"),
+    afterZoom: getPhaseConfig("afterZoom"),
+  },
+});
+
 const copyGlitterJson = async () => {
   if (!IS_DEV) return;
-  const sid = props.characterSid || "default";
-  const out = {
-    seed: debugState.seed,
-    timeline: getTimeline(),
-    masks: {
-      beforeZoom: "./masks/glitter_beforeZoom.png",
-      duringZoom: "./masks/glitter_duringZoom.png",
-      afterZoom: "./masks/glitter_afterZoom.png",
-    },
-    layers: {
-      beforeZoom: getPhaseConfig("beforeZoom"),
-      duringZoom: getPhaseConfig("duringZoom"),
-      afterZoom: getPhaseConfig("afterZoom"),
-    },
-  };
   try {
-    await navigator.clipboard.writeText(JSON.stringify(out, null, 2));
+    await navigator.clipboard.writeText(JSON.stringify(buildGlitterJsonConfig(), null, 2));
     flashStatus("Copied glitter.json config");
   } catch (_) {
     flashStatus("Clipboard copy failed");
   }
+};
+
+const saveGlitterJson = async () => {
+  if (!IS_DEV) return;
+  const sid = String(props.characterSid || "default");
+  let existing = {};
+  try {
+    const res = await fetch("./glitter.json", { cache: "no-store" });
+    if (res.ok) existing = await res.json();
+  } catch (_) {}
+  const targetKey = existing[sid] ? sid : "default";
+  const merged = { ...existing, [targetKey]: buildGlitterJsonConfig() };
+  const result = await saveDevFile("glitter.json", { content: merged });
+  flashStatus(result.ok ? "Saved public/glitter.json" : `Save failed: ${result.error}`);
 };
 
 const createWebGLGlitterRenderer = (glCtx) => {
@@ -1078,6 +1114,7 @@ watch(
 
 let loadToken = 0;
 let isUnmounted = false;
+let unsubDevGlitter = null;
 
 watch(
   () => [props.characterSid, props.characterInfo, props.effectConfig],
@@ -1162,6 +1199,12 @@ onMounted(async () => {
   if (IS_DEV) {
     window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("pointerup", onDebugPointerUp);
+    unsubDevGlitter = onDevJsonUpdate("glitter.json", () => {
+      debugState.overrides = { beforeZoom: {}, duringZoom: {}, afterZoom: {} };
+      syncGlitterColor();
+      rebuildAllPools();
+      flashStatus("Hot-reloaded glitter.json");
+    });
   }
 
   lastTime = 0;
@@ -1175,6 +1218,8 @@ onUnmounted(() => {
     window.removeEventListener("pointerup", onDebugPointerUp);
     window.removeEventListener("pointermove", onHudDragMove);
     window.removeEventListener("pointerup", onHudDragEnd);
+    unsubDevGlitter?.();
+    unsubDevGlitter = null;
   }
   window.removeEventListener("resize", handleResize);
   const canvas = glitterCanvasRef.value;
@@ -1299,6 +1344,10 @@ defineExpose({
             Export PNG
           </button>
         </div>
+        <div class="ghud-row">
+          <button class="ghud-btn" @click="saveActiveMaskPng">Save Mask</button>
+          <button class="ghud-btn" @click="saveAllMasksPng">Save All Masks</button>
+        </div>
       </div>
 
       <div class="ghud-section">
@@ -1417,9 +1466,14 @@ defineExpose({
         </div>
       </div>
 
-      <button class="ghud-btn primary full" @click="copyGlitterJson">
-        Copy glitter.json
-      </button>
+      <div class="ghud-row">
+        <button class="ghud-btn primary" @click="copyGlitterJson">
+          Copy glitter.json
+        </button>
+        <button class="ghud-btn primary" @click="saveGlitterJson">
+          Save glitter.json
+        </button>
+      </div>
 
       <div v-if="debugState.statusMsg" class="ghud-status">
         {{ debugState.statusMsg }}

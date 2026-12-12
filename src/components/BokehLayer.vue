@@ -8,6 +8,7 @@ import {
   PHASES,
   createBokehMaskStore,
 } from "../js/bokehMask.js";
+import { saveDevFile, onDevJsonUpdate } from "../composables/useDevTools.js";
 import BokehDebugHud from "./BokehDebugHud.vue";
 
 const props = defineProps({
@@ -655,6 +656,27 @@ const exportActiveMaskPng = () => {
   flashStatus(`Exported bokeh_${phase}.png`);
 };
 
+const saveActiveMaskPng = async () => {
+  if (!IS_DEV) return;
+  const phase = debugState.activeMaskPhase;
+  const dataUrl = maskStore.maskBuffers[phase].canvas.toDataURL("image/png");
+  const result = await saveDevFile(`masks/bokeh_${phase}.png`, { dataUrl });
+  flashStatus(result.ok ? `Saved masks/bokeh_${phase}.png` : `Save failed: ${result.error}`);
+};
+
+const saveAllMasksPng = async () => {
+  if (!IS_DEV) return;
+  for (const phase of PHASES) {
+    const dataUrl = maskStore.maskBuffers[phase].canvas.toDataURL("image/png");
+    const result = await saveDevFile(`masks/bokeh_${phase}.png`, { dataUrl });
+    if (!result.ok) {
+      flashStatus(`Save failed (${phase}): ${result.error}`);
+      return;
+    }
+  }
+  flashStatus("Saved all 3 bokeh masks");
+};
+
 const getActiveLayerPhaseSpacingValue = (layerKey, phaseKey) => {
   return getMergedPhaseConfig(layerKey, phaseKey).minSpacingRatio;
 };
@@ -827,10 +849,7 @@ const resetActivePhaseScales = () => {
   flashStatus(`Scale & opacity [${phase}] reset`);
 };
 
-const copyBokehJsonConfig = async () => {
-  if (!IS_DEV) return;
-  const sid = props.characterSid || "default";
-  const snippet = {
+const buildBokehJsonSnippet = () => ({
     seed: debugState.seed,
     crossLayerMinDist: Number(getCrossLayerMinDist().toFixed(2)),
     ringCenter: getMergedPhaseConfig("large", "beforeZoom").ringCenter,
@@ -925,14 +944,31 @@ const copyBokehJsonConfig = async () => {
         ),
       },
     },
-  };
-  const text = JSON.stringify(snippet, null, 2);
+  });
+
+const copyBokehJsonConfig = async () => {
+  if (!IS_DEV) return;
+  const text = JSON.stringify(buildBokehJsonSnippet(), null, 2);
   try {
     await navigator.clipboard.writeText(text);
     flashStatus("Copied bokeh.json config");
   } catch (_) {
     flashStatus("Clipboard copy failed");
   }
+};
+
+const saveBokehJsonConfig = async () => {
+  if (!IS_DEV) return;
+  const sid = String(props.characterSid || "default");
+  let existing = {};
+  try {
+    const res = await fetch("./bokeh.json", { cache: "no-store" });
+    if (res.ok) existing = await res.json();
+  } catch (_) {}
+  const targetKey = existing[sid] ? sid : "default";
+  const merged = { ...existing, [targetKey]: buildBokehJsonSnippet() };
+  const result = await saveDevFile("bokeh.json", { content: merged });
+  flashStatus(result.ok ? "Saved public/bokeh.json" : `Save failed: ${result.error}`);
 };
 
 // ============================================================================
@@ -1834,6 +1870,7 @@ watch(
 
 let loadToken = 0;
 let isUnmounted = false;
+let unsubDevBokeh = null;
 
 watch(
   () => [props.characterSid, props.characterInfo, props.effectConfig],
@@ -1935,6 +1972,13 @@ onMounted(async () => {
   if (IS_DEV) {
     window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("pointerup", onDebugPointerUp);
+    unsubDevBokeh = onDevJsonUpdate("bokeh.json", () => {
+      debugState.crossLayerMinDist = null;
+      syncBokehColor();
+      syncDebugScaleConfig();
+      rebuildAllBokehPools();
+      flashStatus("Hot-reloaded bokeh.json");
+    });
   }
 
   lastTime = 0;
@@ -1946,6 +1990,8 @@ onUnmounted(() => {
   if (IS_DEV) {
     window.removeEventListener("keydown", handleKeyDown);
     window.removeEventListener("pointerup", onDebugPointerUp);
+    unsubDevBokeh?.();
+    unsubDevBokeh = null;
   }
   window.removeEventListener("resize", handleResize);
   const canvas = bokehCanvasRef.value;
@@ -2004,6 +2050,8 @@ defineExpose({
       @reset-mask-default="resetActiveMaskToDefault"
       @clear-mask="clearActiveMaskToBlack"
       @export-mask="exportActiveMaskPng"
+      @save-mask="saveActiveMaskPng"
+      @save-all-masks="saveAllMasksPng"
       @set-manual-mode="setManualMode"
       @clear-manual="clearManualPoints"
       @set-cross-layer-min-dist="setCrossLayerMinDist"
@@ -2011,6 +2059,7 @@ defineExpose({
       @step-seed="stepSeed"
       @reroll-seed="rerollSeed"
       @copy-json="copyBokehJsonConfig"
+      @save-json="saveBokehJsonConfig"
       @set-size-scale="setDebugSizeScale"
       @set-opacity-scale="setDebugOpacityScale"
       @reset-phase-scales="resetActivePhaseScales"

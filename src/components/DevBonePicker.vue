@@ -1,6 +1,7 @@
 <script setup>
 import { ref, reactive, computed, watch, onMounted, onUnmounted, nextTick } from "vue";
 import { matchSlotPattern } from "../js/spineUtils.js";
+import { saveDevFile } from "../composables/useDevTools.js";
 
 const IS_DEV = import.meta.env.DEV;
 
@@ -16,7 +17,7 @@ const props = defineProps({
 
 const emit = defineEmits(["update:slot-overrides"]);
 
-const ROLES = ["none", "eyeTrack", "hitbox", "headpat", "headpat2", "cheek", "physics"];
+const ROLES = ["none", "camera", "pan", "eyeTrack", "talk", "headpat", "headpat2", "cheek"];
 const HEURISTIC_RE = /eye|head|touch|pat|look|hair|phys/i;
 
 const overlayRef = ref(null);
@@ -49,7 +50,7 @@ let controlMap = {};
 let rafId = null;
 let statusTimer = null;
 
-const SINGLETON_ROLES = new Set(["eyeTrack", "hitbox", "headpat", "headpat2", "cheek"]);
+const SINGLETON_ROLES = new Set(["camera", "pan", "eyeTrack", "talk", "headpat", "headpat2", "cheek"]);
 
 const setBoneRole = (boneName, role) => {
   if (!boneName) return;
@@ -71,7 +72,7 @@ const seedExistingRole = (key, entry, targetMap, nextControlMap) => {
   else if (/^pat2$/i.test(key)) targetMap[hitbox] = "headpat2";
   else if (/^pat/i.test(key)) targetMap[hitbox] = "headpat";
   else if (/^(cheek|chin)$/i.test(key)) targetMap[hitbox] = "cheek";
-  else targetMap[hitbox] = "hitbox";
+  else targetMap[hitbox] = "talk";
 };
 
 const findPriorityBone = (rawBones, regexList, excludeName = null) => {
@@ -339,6 +340,12 @@ const scanBones = () => {
   Object.entries(existingBones).forEach(([key, entry]) => {
     seedExistingRole(key, entry, existingMap, controlMap);
   });
+  if (typeof props.charInfo?.cameraBone === "string" && props.charInfo.cameraBone) {
+    existingMap[props.charInfo.cameraBone] = "camera";
+  }
+  if (typeof props.charInfo?.panBone === "string" && props.charInfo.panBone) {
+    existingMap[props.charInfo.panBone] = "pan";
+  }
 
   const names = [];
   for (const b of rawBones) {
@@ -355,6 +362,9 @@ const scanBones = () => {
 };
 
 watch(() => props.spine, scanBones, { immediate: true });
+if (IS_DEV) {
+  watch(() => props.charInfo, scanBones);
+}
 
 const autoMapBadge = computed(() => {
   const vals = Object.values(roleMap);
@@ -393,12 +403,13 @@ const filteredBones = computed(() => {
 });
 
 const ROLE_COLOR_MAP = {
+  camera: "#4fc3f7",
+  pan: "#ffd54f",
   eyeTrack: "#64b5f6",
   headpat: "#81c784",
   headpat2: "#4db6ac",
   cheek: "#ffb74d",
-  hitbox: "#e57373",
-  physics: "#ba68c8",
+  talk: "#e57373",
 };
 
 const worldToScreen = (wx, wy, rect) => {
@@ -656,30 +667,53 @@ const onStagePointerDown = async (e) => {
   listRef.value?.querySelector(selector)?.scrollIntoView({ block: "nearest" });
 };
 
-const copyInfoJson = async () => {
+const buildInfoEntry = () => {
   const nextBones = {};
+  let cameraBone = null;
+  let panBone = null;
   for (const name of boneNames.value) {
     const role = roleMap[name];
-    if (!role || role === "none" || role === "physics") continue;
+    if (!role || role === "none") continue;
+    if (role === "camera") {
+      if (!cameraBone) cameraBone = name;
+      continue;
+    }
+    if (role === "pan") {
+      if (!panBone) panBone = name;
+      continue;
+    }
     const entry = controlMap[name] ? { hitbox: name, control: controlMap[name] } : name;
     if (role === "headpat" && !nextBones.pat1) nextBones.pat1 = entry;
     else if (role === "headpat2" && hasPat2.value && !nextBones.pat2) nextBones.pat2 = entry;
     else if (role === "cheek" && !nextBones.cheek) nextBones.cheek = entry;
     else if (role === "eyeTrack" && !nextBones.look) nextBones.look = entry;
-    else if (role === "hitbox" && !nextBones.talk) nextBones.talk = entry;
+    else if (role === "talk" && !nextBones.talk) nextBones.talk = entry;
   }
 
   const sid = props.charSid || "default";
-  const { physicsBones: _omitP, slotOverrides: _omitS, ...restCharInfo } = props.charInfo || {};
+  const {
+    physicsBones: _omitP,
+    slotOverrides: _omitS,
+    cameraBone: _omitCam,
+    panBone: _omitPan,
+    ...restCharInfo
+  } = props.charInfo || {};
   const cleanOverrides = { ...slotOverrides };
-  const payload = {
-    [sid]: {
+  return {
+    sid,
+    entry: {
       ...restCharInfo,
+      ...(cameraBone ? { cameraBone } : {}),
+      ...(panBone ? { panBone } : {}),
       ...(Object.keys(cleanOverrides).length ? { slotOverrides: cleanOverrides } : {}),
       bones: nextBones,
     },
   };
-  const json = JSON.stringify(payload, null, 2);
+};
+
+const copyInfoJson = async () => {
+  const { sid, entry } = buildInfoEntry();
+  const json = JSON.stringify({ [sid]: entry }, null, 2);
 
   try {
     await navigator.clipboard.writeText(json);
@@ -691,11 +725,25 @@ const copyInfoJson = async () => {
     document.execCommand("copy");
     document.body.removeChild(ta);
   }
-  clearTimeout(statusTimer);
-  copyStatus.value = "Copied!";
-  statusTimer = setTimeout(() => {
-    copyStatus.value = "";
-  }, 2000);
+  flashCopyStatus("Copied!");
+};
+
+const saveInfoJson = async () => {
+  const { sid, entry } = buildInfoEntry();
+  let existing = {};
+  try {
+    const res = await fetch("./info.json", { cache: "no-store" });
+    if (res.ok) existing = await res.json();
+  } catch (_) {}
+  const targetKey = existing[sid] ? sid : "default";
+  const prevTarget =
+    existing[targetKey] && typeof existing[targetKey] === "object" ? { ...existing[targetKey] } : {};
+  if (!entry.cameraBone) delete prevTarget.cameraBone;
+  if (!entry.panBone) delete prevTarget.panBone;
+  if (!entry.slotOverrides) delete prevTarget.slotOverrides;
+  const merged = { ...existing, [targetKey]: { ...prevTarget, ...entry } };
+  const result = await saveDevFile("info.json", { content: merged });
+  flashCopyStatus(result.ok ? "Saved info.json!" : `Save failed: ${result.error}`);
 };
 
 const activeTrack = ref(0);
@@ -868,9 +916,8 @@ const addSubLine = () => {
   });
 };
 
-const copySubtitlesJson = () => {
-  const key = props.charSid || "default";
-  const rows = subEntries.value.map((item) => {
+const buildSubtitlesRows = () =>
+  subEntries.value.map((item) => {
     const out = {
       anim: item.anim,
       file: item.file,
@@ -879,7 +926,173 @@ const copySubtitlesJson = () => {
     if (item.append) out.append = true;
     return out;
   });
-  copyText(JSON.stringify({ [key]: rows }, null, 2));
+
+const copySubtitlesJson = () => {
+  const key = props.charSid || "default";
+  copyText(JSON.stringify({ [key]: buildSubtitlesRows() }, null, 2));
+};
+
+const saveSubtitlesJson = async () => {
+  const key = props.charSid || "default";
+  let existing = {};
+  try {
+    const res = await fetch("./subtitles.json", { cache: "no-store" });
+    if (res.ok) existing = await res.json();
+  } catch (_) {}
+  const targetKey = existing[key] ? key : "default";
+  const merged = { ...existing, [targetKey]: buildSubtitlesRows() };
+  const result = await saveDevFile("subtitles.json", { content: merged });
+  flashCopyStatus(result.ok ? "Saved subtitles.json!" : `Save failed: ${result.error}`);
+};
+
+const editablePlayRule = ref({});
+watch(
+  () => props.playRule,
+  (val) => {
+    editablePlayRule.value = val && typeof val === "object" ? structuredClone(val) : {};
+  },
+  { immediate: true },
+);
+
+const NON_INTERACTIVE_RULE_KEYS = new Set(["start", "idle", "home", "idle_r", "additionalanim"]);
+const INTERACTIVE_ORDER = ["pat1", "pat", "pat2", "look", "cheek", "chin", "pinch"];
+
+const formatRuleGroupHeader = (key, subKey) => {
+  const displayKey = key === "pat1" ? "pat" : key === "chin" ? "cheek" : key;
+  if (subKey === "main") return `start ${displayKey}`;
+  if (subKey === "after") return `end ${displayKey}`;
+  return `${displayKey} ${subKey}`;
+};
+
+const detectAMPairs = (arr) => {
+  const byStem = new Map();
+  arr.forEach((entry, idx) => {
+    const m = String(entry?.name || "").match(/^(.+)_([AM])$/i);
+    if (!m) return;
+    const stem = m[1];
+    const suffix = m[2].toUpperCase();
+    if (!byStem.has(stem)) byStem.set(stem, {});
+    byStem.get(stem)[suffix] = { idx, entry };
+  });
+  const pairs = [];
+  for (const [stem, pair] of byStem.entries()) {
+    if (pair.A && pair.M) {
+      pairs.push({ stem, idxA: pair.A.idx, idxM: pair.M.idx });
+    }
+  }
+  return pairs;
+};
+
+const interactiveRuleGroups = computed(() => {
+  const ruleObj = editablePlayRule.value;
+  if (!ruleObj || typeof ruleObj !== "object") return [];
+  const allKeys = Object.keys(ruleObj).filter(
+    (k) => !NON_INTERACTIVE_RULE_KEYS.has(k) && ruleObj[k] && typeof ruleObj[k] === "object",
+  );
+  const orderedKeys = [
+    ...INTERACTIVE_ORDER.filter((k) => allKeys.includes(k)),
+    ...allKeys.filter((k) => !INTERACTIVE_ORDER.includes(k)),
+  ];
+  const groups = [];
+  for (const key of orderedKeys) {
+    const section = ruleObj[key];
+    const subKeys = Object.keys(section).filter(
+      (sk) => Array.isArray(section[sk]) && section[sk].length > 0,
+    );
+    const orderedSubs = [
+      ...["main", "after"].filter((sk) => subKeys.includes(sk)),
+      ...subKeys.filter((sk) => sk !== "main" && sk !== "after"),
+    ];
+    for (const subKey of orderedSubs) {
+      const arr = section[subKey];
+      const entries = arr.filter((e) => e && typeof e === "object" && e.name && e.name !== "None");
+      if (!entries.length) continue;
+      groups.push({
+        id: `${key}.${subKey}`,
+        key,
+        subKey,
+        header: formatRuleGroupHeader(key, subKey),
+        arr,
+        entries,
+        pairs: detectAMPairs(arr),
+      });
+    }
+  }
+  return groups;
+});
+
+const totalAMPairs = computed(() =>
+  interactiveRuleGroups.value.reduce((sum, g) => sum + g.pairs.length, 0),
+);
+
+const updateRuleEntrySlot = (entry, rawVal) => {
+  if (!entry) return;
+  entry.slot = Math.max(0, Math.floor(Number(rawVal) || 0));
+  props.devControls?.devApplyPlayRule?.(editablePlayRule.value);
+};
+
+const swapAMPairInArray = (arr, idxA, idxM) => {
+  const itemA = arr[idxA];
+  const itemM = arr[idxM];
+  if (!itemA || !itemM) return;
+  const prevSlotA = itemA.slot;
+  itemA.slot = itemM.slot;
+  itemM.slot = prevSlotA;
+  arr[idxA] = itemM;
+  arr[idxM] = itemA;
+};
+
+const swapGroupAMPairs = (group) => {
+  if (!group?.pairs?.length) return;
+  for (const p of group.pairs) swapAMPairInArray(group.arr, p.idxA, p.idxM);
+  props.devControls?.devApplyPlayRule?.(editablePlayRule.value);
+  flashCopyStatus(`Swapped ${group.header}`);
+};
+
+const swapAllAMPairs = () => {
+  let count = 0;
+  for (const g of interactiveRuleGroups.value) {
+    for (const p of g.pairs) {
+      swapAMPairInArray(g.arr, p.idxA, p.idxM);
+      count += 1;
+    }
+  }
+  if (!count) return;
+  props.devControls?.devApplyPlayRule?.(editablePlayRule.value);
+  flashCopyStatus(`Swapped ${count} _A/_M pairs`);
+};
+
+const savePlayRuleJson = async () => {
+  let existing = {};
+  try {
+    const res = await fetch("./playRule.json", { cache: "no-store" });
+    if (res.ok) existing = await res.json();
+  } catch (_) {}
+  const sid = String(props.charSid || "default");
+  const infoSid = String(props.charInfo?.sid || "");
+  const resId = String(props.charInfo?.resourceId || "");
+  const targetKey =
+    (sid !== "default" && existing[sid] ? sid : null) ||
+    (infoSid && existing[infoSid] ? infoSid : null) ||
+    (resId && existing[resId] ? resId : null) ||
+    (sid !== "default" ? sid : "default");
+  const prevTarget = existing[targetKey] && typeof existing[targetKey] === "object" ? existing[targetKey] : {};
+  const nextCharRule = structuredClone(prevTarget);
+  for (const key of Object.keys(editablePlayRule.value)) {
+    if (NON_INTERACTIVE_RULE_KEYS.has(key) || editablePlayRule.value[key] == null) continue;
+    if (key === "pat1" && "pat" in prevTarget && !("pat1" in prevTarget)) {
+      nextCharRule.pat = structuredClone(editablePlayRule.value.pat1);
+      continue;
+    }
+    if (key === "cheek" && "chin" in prevTarget && !("cheek" in prevTarget)) {
+      nextCharRule.chin = structuredClone(editablePlayRule.value.cheek);
+      continue;
+    }
+    nextCharRule[key] = structuredClone(editablePlayRule.value[key]);
+  }
+  const merged = { ...existing, [targetKey]: nextCharRule };
+  const result = await saveDevFile("playRule.json", { content: merged });
+  flashCopyStatus(result.ok ? "Saved playRule.json!" : `Save failed: ${result.error}`);
 };
 
 const setCanvasZoom = (val) => {
@@ -1028,6 +1241,7 @@ onUnmounted(() => {
       <div class="dbp-row">
         <strong class="dbp-title">Lobby DevTools</strong>
         <button type="button" class="dbp-btn" @click="copyInfoJson">Copy info.json</button>
+        <button type="button" class="dbp-btn" @click="saveInfoJson">Save info.json</button>
         <span v-if="copyStatus" class="dbp-status">{{ copyStatus }}</span>
         <button
           type="button"
@@ -1396,6 +1610,56 @@ onUnmounted(() => {
             </span>
           </div>
         </div>
+
+        <div class="dbp-scrubber">
+          <div class="dbp-slot-head">
+            <span>PlayRule Slots ({{ interactiveRuleGroups.length }})</span>
+            <div class="dbp-row">
+              <button
+                type="button"
+                class="dbp-btn"
+                :disabled="!totalAMPairs"
+                @click="swapAllAMPairs"
+              >
+                Swap All
+              </button>
+              <button type="button" class="dbp-btn" @click="savePlayRuleJson">
+                Save playRule.json
+              </button>
+            </div>
+          </div>
+          <div class="dbp-rule-groups">
+            <div v-for="group in interactiveRuleGroups" :key="group.id" class="dbp-rule-group">
+              <div class="dbp-rule-header">
+                <span>{{ group.header }}</span>
+                <button
+                  v-if="group.pairs.length"
+                  type="button"
+                  class="dbp-btn"
+                  @click="swapGroupAMPairs(group)"
+                >
+                  Swap _A ↔ _M
+                </button>
+              </div>
+              <div
+                v-for="(entry, idx) in group.entries"
+                :key="`${group.id}:${entry.name}:${idx}`"
+                class="dbp-anim-row"
+              >
+                <span class="dbp-ellipsis dbp-flex1" :title="entry.name">{{ entry.name }}</span>
+                <span class="dbp-slot-label">slot :</span>
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  class="dbp-input dbp-slot-input"
+                  :value="entry.slot ?? 0"
+                  @input="updateRuleEntrySlot(entry, $event.target.value)"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
       </template>
 
       <template v-else-if="activeTab === 'subtitles'">
@@ -1411,6 +1675,9 @@ onUnmounted(() => {
           <button type="button" class="dbp-btn" @click="addSubLine">+ Add Line</button>
           <button type="button" class="dbp-btn" @click="copySubtitlesJson">
             Copy subtitles.json
+          </button>
+          <button type="button" class="dbp-btn" @click="saveSubtitlesJson">
+            Save subtitles.json
           </button>
         </div>
 
@@ -1854,5 +2121,44 @@ onUnmounted(() => {
   resize: vertical;
   min-height: 36px;
   line-height: 1.3;
+}
+
+.dbp-rule-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.dbp-rule-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 4px;
+  border-top: 1px solid #1e293b;
+}
+
+.dbp-rule-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10px;
+  font-weight: 600;
+  color: #93c5fd;
+  text-transform: lowercase;
+}
+
+.dbp-slot-label {
+  font-size: 10px;
+  color: #94a3b8;
+  flex-shrink: 0;
+}
+
+.dbp-slot-input {
+  width: 48px;
+  padding: 2px 4px;
+  text-align: center;
+  flex-shrink: 0;
 }
 </style>

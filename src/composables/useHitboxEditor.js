@@ -1,6 +1,7 @@
 import { ref } from "vue";
 import { clamp } from "../js/effectUtils.js";
 import { HITBOX_STYLE_MAP } from "../js/spineUtils.js";
+import { saveDevFile } from "./useDevTools.js";
 
 const STORAGE_PREFIX = "ba_l2d_layout_";
 
@@ -120,9 +121,9 @@ export function useHitboxEditor(deps) {
     flashEditStatus("Hitbox & subtitle reset");
   };
 
-  const copyBoundsConfig = async () => {
+  const buildBoundsOutput = () => {
     const activeCharacter = getActiveCharacter();
-    if (!activeCharacter) return;
+    if (!activeCharacter) return null;
     const { width: viewportW, height: viewportH } = getViewportSize();
     const keyMap = {
       pat1: "pat1Bounds",
@@ -141,6 +142,12 @@ export function useHitboxEditor(deps) {
       const targetKey = keyMap[actionKey] || `${actionKey}Bounds`;
       output[targetKey] = serializeBoundsRatio(b, viewportW, viewportH);
     });
+    return output;
+  };
+
+  const copyBoundsConfig = async () => {
+    const output = buildBoundsOutput();
+    if (!output) return;
 
     const jsonSnippet = JSON.stringify(output, null, 2);
     try {
@@ -156,6 +163,32 @@ export function useHitboxEditor(deps) {
       flashEditStatus("Copied info.json bounds!");
     }
   };
+
+  const saveBoundsConfig = import.meta.env.DEV
+    ? async () => {
+        const activeCharacter = getActiveCharacter();
+        const output = buildBoundsOutput();
+        if (!activeCharacter || !output) return;
+        const sid = String(activeCharacter.sid || "default");
+        let existing = {};
+        try {
+          const res = await fetch("./info.json", { cache: "no-store" });
+          if (res.ok) existing = await res.json();
+        } catch (_) {}
+        const targetKey = existing[sid] ? sid : "default";
+        const merged = {
+          ...existing,
+          [targetKey]: {
+            ...(existing[targetKey] || {}),
+            ...output,
+          },
+        };
+        const result = await saveDevFile("info.json", { content: merged });
+        flashEditStatus(
+          result.ok ? "Saved bounds -> public/info.json" : `Save failed: ${result.error}`,
+        );
+      }
+    : undefined;
 
   const onEditPointerMove = (e) => {
     const activeCharacter = getActiveCharacter();
@@ -313,6 +346,7 @@ export function useHitboxEditor(deps) {
     loadSavedLayout,
     resetCharacterLayout,
     copyBoundsConfig,
+    saveBoundsConfig,
     syncEditBoxes,
     onEditPointerDown,
     onEditHitboxWheel,

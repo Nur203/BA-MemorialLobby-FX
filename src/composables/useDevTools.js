@@ -8,6 +8,63 @@ import {
 import { clamp } from "../js/effectUtils.js";
 import { updateWorldTransformSafe } from "../js/spineUtils.js";
 
+export const saveDevFile = import.meta.env.DEV
+  ? async (relPath, payload) => {
+      try {
+        const res = await fetch("/__dev/save", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path: relPath, ...payload }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.ok) {
+          return { ok: false, error: data?.error || `HTTP ${res.status}` };
+        }
+        return { ok: true, path: data.path || relPath };
+      } catch (err) {
+        return { ok: false, error: err?.message || "Save failed" };
+      }
+    }
+  : async () => ({ ok: false, error: "DEV only" });
+
+const devJsonHandlers = import.meta.env.DEV ? new Map() : null;
+if (import.meta.env.DEV && import.meta.hot) {
+  import.meta.hot.on("dev:json-updated", async (payload) => {
+    const file = typeof payload?.file === "string" ? payload.file : "";
+    const handlers = devJsonHandlers?.get(file);
+    if (!file || !handlers || handlers.size === 0) return;
+    let parsed;
+    try {
+      const res = await fetch(`./${file}?t=${Date.now()}`, { cache: "no-store" });
+      if (!res.ok) return;
+      parsed = await res.json();
+    } catch (_) {
+      return;
+    }
+    for (const fn of handlers) {
+      try {
+        fn(parsed, file);
+      } catch (_) {}
+    }
+  });
+}
+
+export const onDevJsonUpdate = import.meta.env.DEV
+  ? (file, handler) => {
+      if (!file || typeof handler !== "function") return () => {};
+      let set = devJsonHandlers.get(file);
+      if (!set) {
+        set = new Set();
+        devJsonHandlers.set(file, set);
+      }
+      set.add(handler);
+      return () => {
+        set.delete(handler);
+        if (set.size === 0) devJsonHandlers.delete(file);
+      };
+    }
+  : () => () => {};
+
 export function useDevTools(deps) {
   const {
     getActiveCharacter,
@@ -233,6 +290,57 @@ export function useDevTools(deps) {
             const next = Number.isFinite(parsed) ? clamp(parsed, 0.25, 2.0) : 1;
             devCanvasZoom.value = next;
             getActiveCharacter()?.updateTransformAndBounds({ preserveSubtitle: true });
+          },
+          devApplyPlayRule(nextRule) {
+            const activeCharacter = getActiveCharacter();
+            if (!activeCharacter || !nextRule || typeof nextRule !== "object") return;
+            const isResolved =
+              "idle" in nextRule ||
+              "pat1" in nextRule ||
+              "pat" in nextRule ||
+              "look" in nextRule ||
+              "talk" in nextRule;
+            let resolved = nextRule;
+            if (!isResolved) {
+              const sid = String(activeCharacter.sid ?? "default");
+              const resId = String(activeCharacter.resourceId ?? "");
+              const charRule =
+                (sid !== "default" && nextRule[sid]) ||
+                (resId && nextRule[resId]) ||
+                {};
+              const defaultRule = nextRule.default || nextRule["-1"] || {};
+              const extraDefaultRule = nextRule["0"] || {};
+              const idleRule = charRule.idle ?? defaultRule.idle;
+              resolved = {
+                start: charRule.start ?? defaultRule.start,
+                additionalanim: Array.isArray(charRule.additionalanim ?? defaultRule.additionalanim)
+                  ? (charRule.additionalanim ?? defaultRule.additionalanim)
+                  : [],
+                idle: idleRule,
+                home:
+                  charRule.home ||
+                  defaultRule.home ||
+                  (Array.isArray(idleRule) ? { main: idleRule } : undefined),
+                idle_r:
+                  charRule.idle_r ?? defaultRule.idle_r ?? extraDefaultRule.idle_r ?? null,
+                pat1: charRule.pat1 || charRule.pat || defaultRule.pat1 || defaultRule.pat,
+                pat2:
+                  "pat2" in charRule
+                    ? charRule.pat2
+                    : "pat2" in defaultRule
+                      ? defaultRule.pat2
+                      : extraDefaultRule.pat2 || null,
+                look: charRule.look || defaultRule.look,
+                cheek:
+                  charRule.cheek ??
+                  charRule.chin ??
+                  defaultRule.cheek ??
+                  defaultRule.chin ??
+                  null,
+              };
+            }
+            activeCharacter.playRule = structuredClone(resolved);
+            devPlayRuleRef.value = activeCharacter.playRule;
           },
           stopDevAudio,
         };

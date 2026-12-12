@@ -11,7 +11,7 @@ import { useSubtitles } from "./composables/useSubtitles.js";
 import { useHitboxEditor } from "./composables/useHitboxEditor.js";
 import { useBaClickFx } from "./composables/useBaClickFx.js";
 import { useWallpaperBridge } from "./composables/useWallpaperBridge.js";
-import { useDevTools } from "./composables/useDevTools.js";
+import { useDevTools, onDevJsonUpdate } from "./composables/useDevTools.js";
 import BokehLayer from "./components/BokehLayer.vue";
 import GlitterLayer from "./components/GlitterLayer.vue";
 
@@ -226,6 +226,7 @@ const {
   loadSavedLayout,
   resetCharacterLayout,
   copyBoundsConfig,
+  saveBoundsConfig,
   syncEditBoxes,
   onEditPointerDown,
   onEditHitboxWheel,
@@ -764,6 +765,7 @@ watch(
 );
 
 let isUnmounted = false;
+const devJsonUnsubs = [];
 
 onMounted(async () => {
   attachBaClickFxListeners();
@@ -771,6 +773,52 @@ onMounted(async () => {
   window.addEventListener("resize", handleResize);
   document.addEventListener("visibilitychange", handleVisibilityChange);
   attachDevListeners();
+  if (IS_DEV) {
+    devJsonUnsubs.push(
+      onDevJsonUpdate("playRule.json", (data) => {
+        if (!data || typeof data !== "object") return;
+        playRule = data;
+        devControls?.devApplyPlayRule?.(data);
+      }),
+      onDevJsonUpdate("subtitles.json", (data) => {
+        const nextSubs = data || {};
+        setSubtitleList(nextSubs);
+        const sidKey = String(activeCharSid.value ?? "default");
+        devSubtitlesRef.value = Array.isArray(nextSubs)
+          ? nextSubs
+          : nextSubs?.[sidKey] || nextSubs?.default || [];
+      }),
+      onDevJsonUpdate("info.json", async (data) => {
+        if (!data || typeof data !== "object") return;
+        const prevInfo = getCharacterInfo(activeCharSid.value);
+        infoMap = data;
+        const nextInfo = getCharacterInfo(activeCharSid.value);
+        activeCharInfo.value = nextInfo;
+        const coreKeys = ["resourceId", "skel", "atlas", "postProcessFiles", "bgm", "extraScenes"];
+        const coreChanged = coreKeys.some(
+          (k) => JSON.stringify(prevInfo?.[k] ?? null) !== JSON.stringify(nextInfo?.[k] ?? null),
+        );
+        if (coreChanged && props.currentPlay) {
+          await loadActiveCharacter(props.currentPlay);
+          return;
+        }
+        if (activeCharacter) {
+          activeCharacter.applySlotOverrides?.(nextInfo.slotOverrides || {});
+          activeCharacter.updateTransformAndBounds({ preserveSubtitle: true });
+          cameraMaskLag.reset();
+          syncEditBoxes();
+        }
+      }),
+      onDevJsonUpdate("bokeh.json", (data) => {
+        bokehConfigMap = data || {};
+        syncActiveEffectConfigs(activeCharSid.value);
+      }),
+      onDevJsonUpdate("glitter.json", (data) => {
+        glitterConfigMap = data || {};
+        syncActiveEffectConfigs(activeCharSid.value);
+      }),
+    );
+  }
   await fetchData();
   if (isUnmounted) return;
 
@@ -788,6 +836,7 @@ onUnmounted(() => {
   window.removeEventListener("resize", handleResize);
   document.removeEventListener("visibilitychange", handleVisibilityChange);
   disposeDevTools();
+  while (devJsonUnsubs.length) devJsonUnsubs.pop()();
   disposeBaClickFx();
   disposeHitboxEditor();
   touchPhysics.detachListeners();
@@ -894,6 +943,7 @@ onUnmounted(() => {
   <div v-if="userConfig.editMode" class="edit-overlay">
     <div class="edit-toolbar">
       <button class="edit-btn" @click="copyBoundsConfig">Copy info.json</button>
+      <button v-if="IS_DEV" class="edit-btn" @click="saveBoundsConfig">Save Bounds</button>
       <button class="edit-btn edit-btn-danger" @click="resetCharacterLayout">
         Reset
       </button>

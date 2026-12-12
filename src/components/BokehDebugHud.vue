@@ -21,12 +21,15 @@ const emit = defineEmits([
   "resetMaskDefault",
   "clearMask",
   "exportMask",
+  "saveMask",
+  "saveAllMasks",
   "setManualMode",
   "clearManual",
   "rebuildPools",
   "stepSeed",
   "rerollSeed",
   "copyJson",
+  "saveJson",
   "setSizeScale",
   "setOpacityScale",
   "resetPhaseScales",
@@ -377,6 +380,10 @@ onUnmounted(() => {
         <button class="hud-btn danger" @click="emit('clearMask')">Clear</button>
         <button class="hud-btn" @click="emit('exportMask')">Export PNG</button>
       </div>
+      <div class="hud-row">
+        <button class="hud-btn" @click="emit('saveMask')">Save Mask</button>
+        <button class="hud-btn" @click="emit('saveAllMasks')">Save All Masks</button>
+      </div>
     </div>
 
     <div class="hud-section">
@@ -460,9 +467,14 @@ onUnmounted(() => {
     </div>
 
     <div class="hud-footer">
-      <button class="hud-btn primary full" @click="emit('copyJson')">
-        Copy bokeh.json
-      </button>
+      <div class="hud-row">
+        <button class="hud-btn primary" @click="emit('copyJson')">
+          Copy bokeh.json
+        </button>
+        <button class="hud-btn primary" @click="emit('saveJson')">
+          Save bokeh.json
+        </button>
+      </div>
       <div v-if="debugState.statusMsg" class="hud-status">
         {{ debugState.statusMsg }}
       </div>
