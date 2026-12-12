@@ -126,7 +126,11 @@ export function useWallpaperBridge(deps) {
     },
     applyGeneralProperties: function (properties) {
       if (!properties || !("fps" in properties)) return;
-      const rawFps = Number(properties.fps);
+      const rawVal =
+        properties.fps && typeof properties.fps === "object"
+          ? properties.fps.value
+          : properties.fps;
+      const rawFps = Number(rawVal);
       setTargetFps?.(
         Number.isFinite(rawFps) && rawFps > 0 ? clamp(Math.round(rawFps), 1, 240) : 0,
       );

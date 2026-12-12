@@ -394,20 +394,26 @@ const loadActiveCharacter = async (playConfig) => {
     Array.isArray(charInfo.postProcessFiles) &&
     charInfo.postProcessFiles.length > 0;
 
-  const [postResult, initResult] = await Promise.allSettled([
-    shouldCreatePost
-      ? createUnityPostProcessController(
-          charInfo.postProcessFiles,
-          gl,
-          canvas.width,
-          canvas.height,
-        ).catch((err) => {
-          console.warn("[postProcess]", err);
-          return null;
-        })
-      : Promise.resolve(null),
-    nextCharacter.spineInit(),
-  ]);
+  let postResult = { status: "fulfilled", value: null };
+  let initResult = { status: "rejected", reason: null };
+  try {
+    [postResult, initResult] = await Promise.allSettled([
+      shouldCreatePost
+        ? createUnityPostProcessController(
+            charInfo.postProcessFiles,
+            gl,
+            canvas.width,
+            canvas.height,
+          ).catch((err) => {
+            console.warn("[postProcess]", err);
+            return null;
+          })
+        : Promise.resolve(null),
+      nextCharacter.spineInit(),
+    ]);
+  } catch (err) {
+    initResult = { status: "rejected", reason: err };
+  }
 
   const createdPost = postResult.status === "fulfilled" ? postResult.value : null;
 

@@ -61,18 +61,22 @@ export const loadFileText = (url) => {
     const xhr = new XMLHttpRequest();
     xhr.open("GET", url, true);
     xhr.responseType = "text";
+    xhr.timeout = 8000;
+    const fail = (msg) => {
+      textCache.delete(url);
+      reject(new Error(msg));
+    };
     xhr.onload = () => {
-      if (xhr.status === 200 || xhr.status === 0) {
+      const okStatus = xhr.status === 200 || (xhr.status === 0 && Boolean(xhr.responseText));
+      if (okStatus) {
         resolve(xhr.responseText);
       } else {
-        textCache.delete(url);
-        reject(new Error(`Failed to load ${url} (${xhr.status})`));
+        fail(`Failed to load ${url} (${xhr.status})`);
       }
     };
-    xhr.onerror = () => {
-      textCache.delete(url);
-      reject(new Error(`Failed to load ${url}`));
-    };
+    xhr.onerror = () => fail(`Failed to load ${url}`);
+    xhr.onabort = () => fail(`Aborted loading ${url}`);
+    xhr.ontimeout = () => fail(`Timed out loading ${url}`);
     xhr.send();
   });
   textCache.set(url, promise);

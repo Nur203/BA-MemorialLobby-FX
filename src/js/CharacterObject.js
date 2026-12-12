@@ -1475,31 +1475,41 @@ export class CharacterObject {
       }
       const resolvedSample = audioPathRedirect[sampleFile] || sampleFile;
       return new Promise((resolve) => {
-        const probe = new Audio();
-        probe.preload = "metadata";
-        const cleanup = () => {
-          probe.removeAttribute("src");
-          probe.load();
+        let settled = false;
+        let timerId = null;
+        let probe = null;
+        const finish = (dir) => {
+          if (settled) return;
+          settled = true;
+          if (timerId !== null) clearTimeout(timerId);
+          if (probe) {
+            try {
+              probe.removeEventListener("loadedmetadata", onOk);
+              probe.removeEventListener("canplay", onOk);
+              probe.removeEventListener("error", onFail);
+              probe.removeEventListener("abort", onFail);
+              probe.removeAttribute("src");
+              probe.load();
+            } catch (_) {}
+          }
+          this._resolvedVoiceBaseDir = dir;
+          resolve(dir);
         };
-        probe.addEventListener(
-          "loadedmetadata",
-          () => {
-            this._resolvedVoiceBaseDir = flatVoiceDir;
-            cleanup();
-            resolve(flatVoiceDir);
-          },
-          { once: true },
-        );
-        probe.addEventListener(
-          "error",
-          () => {
-            this._resolvedVoiceBaseDir = legacyVoiceDir;
-            cleanup();
-            resolve(legacyVoiceDir);
-          },
-          { once: true },
-        );
-        probe.src = `${flatVoiceDir}${resolvedSample}`;
+        const onOk = () => finish(flatVoiceDir);
+        const onFail = () => finish(legacyVoiceDir);
+        try {
+          probe = new Audio();
+          probe.preload = "metadata";
+          probe.addEventListener("loadedmetadata", onOk, { once: true });
+          probe.addEventListener("canplay", onOk, { once: true });
+          probe.addEventListener("error", onFail, { once: true });
+          probe.addEventListener("abort", onFail, { once: true });
+          timerId = setTimeout(onFail, 1500);
+          probe.src = `${flatVoiceDir}${resolvedSample}`;
+          probe.load();
+        } catch (_) {
+          finish(legacyVoiceDir);
+        }
       });
     };
 
@@ -1557,43 +1567,46 @@ export class CharacterObject {
       : firstEventFile
         ? firstEventFile.substring(firstEventFile.lastIndexOf("/") + 1).replace(".wav", ".ogg").toLowerCase()
         : null;
-    await resolveVoiceBaseDir(sampleFile);
-    if (this._destroyed) return;
-    if (Array.isArray(subEntries)) {
-      for (const item of subEntries) {
-        if (!item?.file) continue;
-        const fileName = String(item.file).toLowerCase();
-        const stem = fileName.replace(/\.[^.]+$/, "");
-        if (!knownVoiceByStem.has(stem)) {
-          const audio = createVoiceAudio(fileName, stem);
-          knownVoiceByStem.set(stem, audio);
-          this.voiceAudioMap[stem] = audio;
-        }
-      }
-    }
 
     // Muat audio voice secara asinkron di latar belakang tanpa memblokir tampilan karakter
-    for (const event of events) {
-      if (event.audioPath && event.audioPath.length > 0) {
-        const tmpName = event.audioPath
-          .substring(event.audioPath.lastIndexOf("/") + 1)
-          .replace(".wav", ".ogg")
-          .toLowerCase();
-        const stem = tmpName.replace(/\.[^.]+$/, "");
-        const stripPart1 = stem.match(/^(.+_\d+)_1$/i);
-        const audio =
-          knownVoiceByStem.get(stem) ||
-          (stripPart1 && knownVoiceByStem.get(stripPart1[1])) ||
-          (/^(.+_\d+)$/i.test(stem) && knownVoiceByStem.get(`${stem}_1`)) ||
-          createVoiceAudio(tmpName, event.name);
-        if (!knownVoiceByStem.has(stem)) knownVoiceByStem.set(stem, audio);
-        const index = event.name.lastIndexOf("/");
-        const name = index > 0 ? event.name.substring(index + 1) : event.name;
-        const mappedName = audioNameRedirect[name] || name;
-        this.voiceAudioMap[mappedName] = audio;
-        this.voiceAudioMap[mappedName.toLowerCase()] = audio;
+    (async () => {
+      await resolveVoiceBaseDir(sampleFile);
+      if (this._destroyed) return;
+      if (Array.isArray(subEntries)) {
+        for (const item of subEntries) {
+          if (!item?.file) continue;
+          const fileName = String(item.file).toLowerCase();
+          const stem = fileName.replace(/\.[^.]+$/, "");
+          if (!knownVoiceByStem.has(stem)) {
+            const audio = createVoiceAudio(fileName, stem);
+            knownVoiceByStem.set(stem, audio);
+            this.voiceAudioMap[stem] = audio;
+          }
+        }
       }
-    }
+
+      for (const event of events) {
+        if (event.audioPath && event.audioPath.length > 0) {
+          const tmpName = event.audioPath
+            .substring(event.audioPath.lastIndexOf("/") + 1)
+            .replace(".wav", ".ogg")
+            .toLowerCase();
+          const stem = tmpName.replace(/\.[^.]+$/, "");
+          const stripPart1 = stem.match(/^(.+_\d+)_1$/i);
+          const audio =
+            knownVoiceByStem.get(stem) ||
+            (stripPart1 && knownVoiceByStem.get(stripPart1[1])) ||
+            (/^(.+_\d+)$/i.test(stem) && knownVoiceByStem.get(`${stem}_1`)) ||
+            createVoiceAudio(tmpName, event.name);
+          if (!knownVoiceByStem.has(stem)) knownVoiceByStem.set(stem, audio);
+          const index = event.name.lastIndexOf("/");
+          const name = index > 0 ? event.name.substring(index + 1) : event.name;
+          const mappedName = audioNameRedirect[name] || name;
+          this.voiceAudioMap[mappedName] = audio;
+          this.voiceAudioMap[mappedName.toLowerCase()] = audio;
+        }
+      }
+    })().catch(() => {});
   }
   async spineInit() {
     const currentInfo = this._deps.getCharacterInfo(this.sid);

@@ -358,8 +358,10 @@ const loadEffectConfig = async (url) => {
   for (const cand of candidates) {
     try {
       const cfg = await loadJsonCached(cand.url);
-      if (cand.base) resolvedEffectsBaseDirMap.set(cacheKey, cand.base);
-      return cfg;
+      if (cfg && typeof cfg === "object" && !Array.isArray(cfg)) {
+        if (cand.base) resolvedEffectsBaseDirMap.set(cacheKey, cand.base);
+        return cfg;
+      }
     } catch (_) {}
   }
   return null;
@@ -373,13 +375,18 @@ export async function createUnityPostProcessController(
 ) {
   if (!Array.isArray(jsonUrls) || jsonUrls.length === 0 || !gl) return null;
 
-  const firstCfg = await loadEffectConfig(jsonUrls[0]);
-  const restCfgs =
-    jsonUrls.length > 1
-      ? await Promise.all(jsonUrls.slice(1).map((url) => loadEffectConfig(url)))
-      : [];
-  const rawConfigs = [firstCfg, ...restCfgs];
-  if (gl.isContextLost?.()) return null;
+  let rawConfigs = [];
+  try {
+    const firstCfg = await loadEffectConfig(jsonUrls[0]);
+    const restCfgs =
+      jsonUrls.length > 1
+        ? await Promise.all(jsonUrls.slice(1).map((url) => loadEffectConfig(url)))
+        : [];
+    rawConfigs = [firstCfg, ...restCfgs];
+  } catch (_) {
+    return null;
+  }
+  if (gl.isContextLost?.() || rawConfigs.every((c) => !c)) return null;
 
   const byName = {};
   rawConfigs.forEach((cfg) => {
