@@ -1,4 +1,4 @@
-# ba-memoriallobby-fx
+# BA-MemorialLobby-FX
 
 Interactive Blue Archive Memorial Lobby WebGL FX engine for Wallpaper Engine.
 
