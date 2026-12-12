@@ -339,7 +339,7 @@ export function useDevTools(deps) {
                   null,
               };
             }
-            activeCharacter.playRule = structuredClone(resolved);
+            activeCharacter.playRule = JSON.parse(JSON.stringify(resolved));
             devPlayRuleRef.value = activeCharacter.playRule;
           },
           stopDevAudio,

@@ -2,7 +2,7 @@
 import { ref, reactive, onMounted, onUnmounted, watch } from "vue";
 import { createUnityPostProcessController } from "./js/unityPostProcess.js";
 import { clamp, loadJsonCached } from "./js/effectUtils.js";
-import { updateWorldTransformSafe } from "./js/spineUtils.js";
+import { updateWorldTransformSafe, findBoneCaseInsensitive } from "./js/spineUtils.js";
 import { createSoftMaskRenderer } from "./js/softMaskRenderer.js";
 import { createCameraMaskLag } from "./js/cameraMaskLag.js";
 import { createTouchPhysics } from "./js/touchPhysics.js";
@@ -803,6 +803,46 @@ onMounted(async () => {
           return;
         }
         if (activeCharacter) {
+          const skeleton = activeCharacter.spineStudent?.skeleton;
+          if (skeleton && nextInfo?.bones && typeof nextInfo.bones === "object") {
+            const prevMap = activeCharacter.touchBoneMap || {};
+            const actionPriority = ["pat1", "pat2", "cheek", "talk", "look"];
+            const boneCfg = nextInfo.bones;
+            const orderedKeys = [
+              ...actionPriority.filter((k) => boneCfg[k]),
+              ...Object.keys(boneCfg).filter(
+                (k) => k !== "camera" && k !== "pan" && !actionPriority.includes(k),
+              ),
+            ];
+            const nextMap = {};
+            for (const actionKey of orderedKeys) {
+              const cfg = boneCfg[actionKey];
+              const hitboxName = typeof cfg === "object" ? cfg?.hitbox : cfg;
+              const controlName =
+                typeof cfg === "object" ? cfg?.control || cfg?.hitbox : cfg;
+              const hitboxBone = hitboxName
+                ? findBoneCaseInsensitive(skeleton, hitboxName)
+                : null;
+              if (!hitboxBone) continue;
+              const controlBone =
+                (controlName ? findBoneCaseInsensitive(skeleton, controlName) : null) ||
+                hitboxBone;
+              const prevEntry = prevMap[actionKey];
+              const sameBone = prevEntry?.bone === hitboxBone;
+              nextMap[actionKey] = {
+                bone: hitboxBone,
+                controlBone,
+                initialWorldX: sameBone ? prevEntry.initialWorldX : hitboxBone.worldX,
+                initialWorldY: sameBone ? prevEntry.initialWorldY : hitboxBone.worldY,
+                initialWorldScale: sameBone
+                  ? prevEntry.initialWorldScale
+                  : Math.hypot(hitboxBone.a, hitboxBone.c) || 1,
+                point: sameBone && prevEntry.point ? { ...prevEntry.point } : { x: 0, y: 0 },
+              };
+            }
+            activeCharacter.touchBoneMap = nextMap;
+            touchPhysics.resetTouchState();
+          }
           activeCharacter.applySlotOverrides?.(nextInfo.slotOverrides || {});
           activeCharacter.updateTransformAndBounds({ preserveSubtitle: true });
           cameraMaskLag.reset();

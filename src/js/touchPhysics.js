@@ -176,17 +176,23 @@ export function createTouchPhysics(getDeps) {
           );
         }
       } else {
-        targetDy = -clamp(
-          ((currentTouchBoneInfo[2] - currentTouchBoneInfo[1].x) * 200) /
+        const wdx = clamp(
+          ((currentTouchBoneInfo[2] - currentTouchBoneInfo[1].x) * 320) /
             windowOriginalWidth,
-          -120,
-          120,
+          -160,
+          160,
         );
-        targetDx = -clamp(
-          ((currentTouchBoneInfo[3] - currentTouchBoneInfo[1].y) * 200) /
+        const wdy = clamp(
+          (-(currentTouchBoneInfo[3] - currentTouchBoneInfo[1].y) * 200) /
             windowOriginalHeight,
           -120,
           120,
+        );
+        [targetDx, targetDy] = worldDeltaToLocal(
+          bone,
+          wdx,
+          wdy,
+          activeCharacter?.spineStudent?.skeleton,
         );
       }
       const prevDx =

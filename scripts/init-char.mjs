@@ -141,7 +141,9 @@ const boneNames = skelData.bones.map((b) => b.name);
 const animNames = skelData.animations
   .map((a) => a.name)
   .filter((n) => !/(^|_|\/)dev($|_|\/)/i.test(n));
-const hasPinch = animNames.some((n) => /pinch/i.test(n));
+const CHEEK_END_RE = /(?:pinch.*end|^TouchEnd_\d+(?:_[AM])?$)/i;
+const CHEEK_MAIN_RE = /(?:pinch|^Touch_\d+(?:_[AM])?$)/i;
+const hasCheek = animNames.some((n) => CHEEK_MAIN_RE.test(n) || CHEEK_END_RE.test(n));
 
 // --- 1. public/info.json ---
 const infoPath = path.join(publicDir, "info.json");
@@ -204,7 +206,7 @@ const pat2Hitbox = hasPat2Anim
   : null;
 
 const talkBone = findFirstMatchingBone(boneNames, [/^body_3_pos$/i, /^body/i]);
-const cheekBone = hasPinch
+const cheekBone = hasCheek
   ? findFirstMatchingBone(boneNames, [/^touch_cheek$/i, /cheek|pinch/i])
   : null;
 
@@ -271,7 +273,7 @@ const findAnim = (re) => animNames.find((n) => re.test(n)) || null;
 const filterAnims = (re) => animNames.filter((n) => re.test(n));
 
 const slotForAnim = (name) => (/_M$/i.test(name) ? 2 : 1);
-const toRuleEntries = (names, loop, existingList = [], slotOverride = null) =>
+const toRuleEntries = (names, loop, existingList = []) =>
   names.map((name) => {
     mappedAnims.add(name);
     const prev = !force && Array.isArray(existingList)
@@ -279,24 +281,17 @@ const toRuleEntries = (names, loop, existingList = [], slotOverride = null) =>
       : null;
     const entry = {
       name,
-      slot: slotOverride ?? slotForAnim(name),
-      loop,
+      slot: slotForAnim(name),
+      loop: prev && typeof prev.loop === "boolean" ? prev.loop : loop,
     };
     if (prev && prev.duration !== undefined) entry.duration = prev.duration;
     return entry;
   });
 
-const buildMainEntries = (introNames, loopNames, existingList = []) => {
-  const all = [...introNames, ...loopNames];
-  const hasAMConflict =
-    all.some((n) => /_A$/i.test(n)) && all.some((n) => /_M$/i.test(n));
-  const usePairSlots =
-    introNames.length > 0 && loopNames.length > 0 && !hasAMConflict;
-  return [
-    ...toRuleEntries(introNames, false, existingList, usePairSlots ? 1 : null),
-    ...toRuleEntries(loopNames, true, existingList, usePairSlots ? 2 : null),
-  ];
-};
+const buildMainEntries = (introNames, loopNames, existingList = []) => [
+  ...toRuleEntries(introNames, false, existingList),
+  ...toRuleEntries(loopNames, true, existingList),
+];
 
 const nextDefaultRule = {};
 
@@ -433,15 +428,15 @@ if (look01.length || look02.length || lookEnd01.length) {
   };
 }
 
-if (hasPinch) {
-  const pinchEnd = filterAnims(/pinch.*end/i);
-  const pinchMainAll = filterAnims(/pinch/i).filter((n) => !/pinch.*end/i.test(n));
-  const pinchLoop = pinchMainAll.filter((n) => /_0?2(_[AM])?$/i.test(n));
-  const pinchIntro = pinchMainAll.filter((n) => !pinchLoop.includes(n));
-  const mainEntries = pinchLoop.length
-    ? buildMainEntries(pinchIntro, pinchLoop, prevPlayRule.cheek?.main)
-    : toRuleEntries(pinchIntro, true, prevPlayRule.cheek?.main);
-  const afterAnims = toRuleEntries(pinchEnd, false, prevPlayRule.cheek?.after);
+if (hasCheek) {
+  const cheekEnd = filterAnims(CHEEK_END_RE);
+  const cheekMainAll = filterAnims(CHEEK_MAIN_RE).filter((n) => !CHEEK_END_RE.test(n));
+  const cheekLoop = cheekMainAll.filter((n) => /_0?2(_[AM])?$/i.test(n));
+  const cheekIntro = cheekMainAll.filter((n) => !cheekLoop.includes(n));
+  const mainEntries = cheekLoop.length
+    ? buildMainEntries(cheekIntro, cheekLoop, prevPlayRule.cheek?.main)
+    : toRuleEntries(cheekIntro, true, prevPlayRule.cheek?.main);
+  const afterAnims = toRuleEntries(cheekEnd, false, prevPlayRule.cheek?.after);
   nextDefaultRule.cheek = {
     main: mainEntries,
     after: [...afterAnims, ...buildNoneEntries(mainEntries, afterAnims)],

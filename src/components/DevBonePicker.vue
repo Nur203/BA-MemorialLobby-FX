@@ -113,16 +113,18 @@ const autoMapRoles = (overwrite = false) => {
   hasPat2.value = rawAnims.some((a) => a?.name && /^Pat2(_\d+)?(_[MA])?$/i.test(a.name));
   if (hasPat2.value) {
     assignRole("headpat2", [/^touch_point_?0?2$/i, /pat.*2|touch.*2/i, /^touch_point$/i], patBone);
-  } else {
+  } else if (overwrite) {
     for (const k of Object.keys(roleMap)) {
       if (roleMap[k] === "headpat2") roleMap[k] = "none";
     }
   }
 
-  hasPinch.value = rawAnims.some((a) => a?.name && /pinch/i.test(a.name));
+  hasPinch.value = rawAnims.some(
+    (a) => a?.name && /(?:pinch|^Touch(?:End)?_\d+(?:_[AM])?$)/i.test(a.name),
+  );
   if (hasPinch.value) {
     assignRole("cheek", [/^touch_cheek$/i, /cheek|pinch/i]);
-  } else {
+  } else if (overwrite) {
     for (const k of Object.keys(roleMap)) {
       if (roleMap[k] === "cheek") roleMap[k] = "none";
     }
@@ -669,6 +671,8 @@ const onStagePointerDown = async (e) => {
 
 const buildInfoEntry = () => {
   const nextBones = {};
+  const defaultRotControl =
+    boneNames.value.find((b) => /^touch_point_rot$/i.test(b)) || null;
   let cameraBone = null;
   let panBone = null;
   for (const name of boneNames.value) {
@@ -684,7 +688,13 @@ const buildInfoEntry = () => {
     }
     const entry = controlMap[name] ? { hitbox: name, control: controlMap[name] } : name;
     if (role === "headpat" && !nextBones.pat1) nextBones.pat1 = entry;
-    else if (role === "headpat2" && hasPat2.value && !nextBones.pat2) nextBones.pat2 = entry;
+    else if (role === "headpat2" && !nextBones.pat2) {
+      nextBones.pat2 = controlMap[name]
+        ? { hitbox: name, control: controlMap[name] }
+        : defaultRotControl && defaultRotControl !== name
+          ? { hitbox: name, control: defaultRotControl }
+          : name;
+    }
     else if (role === "cheek" && !nextBones.cheek) nextBones.cheek = entry;
     else if (role === "eyeTrack" && !nextBones.look) nextBones.look = entry;
     else if (role === "talk" && !nextBones.talk) nextBones.talk = entry;
@@ -945,11 +955,14 @@ const saveSubtitlesJson = async () => {
   flashCopyStatus(result.ok ? "Saved subtitles.json!" : `Save failed: ${result.error}`);
 };
 
+const clonePlain = (v) => JSON.parse(JSON.stringify(v));
+
 const editablePlayRule = ref({});
+const playRuleExpanded = ref(true);
 watch(
   () => props.playRule,
   (val) => {
-    editablePlayRule.value = val && typeof val === "object" ? structuredClone(val) : {};
+    editablePlayRule.value = val && typeof val === "object" ? clonePlain(val) : {};
   },
   { immediate: true },
 );
@@ -1025,6 +1038,55 @@ const totalAMPairs = computed(() =>
   interactiveRuleGroups.value.reduce((sum, g) => sum + g.pairs.length, 0),
 );
 
+const startIdleFadeRows = computed(() => {
+  const rows = [];
+  const startEntry = editablePlayRule.value?.start?.find((e) => e && (e.slot ?? 0) === 0);
+  if (startEntry) {
+    rows.push({ id: "start-fadeOut", label: "start fadeOut", effectKey: "fadeOut", entry: startEntry });
+  }
+  const idleEntry = editablePlayRule.value?.idle?.find((e) => e && (e.slot ?? 0) === 0);
+  if (idleEntry) {
+    rows.push({ id: "idle-fadeIn", label: "idle fadeIn", effectKey: "fadeIn", entry: idleEntry });
+  }
+  return rows;
+});
+
+const toggleFadeEffect = (entry, effectKey, enabled) => {
+  if (!entry) return;
+  if (enabled) {
+    if (!entry.effect || typeof entry.effect !== "object") entry.effect = {};
+    entry.effect[effectKey] = {
+      delay: 0,
+      duration: 0.2,
+      color: "#FFFFFF",
+      ...(entry.effect[effectKey] || {}),
+    };
+  } else if (entry.effect) {
+    delete entry.effect[effectKey];
+    if (Object.keys(entry.effect).length === 0) delete entry.effect;
+  }
+  props.devControls?.devApplyPlayRule?.(editablePlayRule.value);
+};
+
+const updateFadeEffectField = (entry, effectKey, field, rawVal) => {
+  if (!entry?.effect?.[effectKey]) return;
+  entry.effect[effectKey][field] = Math.round(Math.max(0, Number(rawVal) || 0) * 1000) / 1000;
+  props.devControls?.devApplyPlayRule?.(editablePlayRule.value);
+};
+
+const updateFadeEffectColor = (entry, effectKey, rawVal, fallbackOnEmpty = false) => {
+  if (!entry?.effect?.[effectKey]) return;
+  const trimmed = String(rawVal ?? "").trim();
+  if (!trimmed && fallbackOnEmpty) {
+    entry.effect[effectKey].color = "#FFFFFF";
+  } else if (/^#?([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(trimmed)) {
+    entry.effect[effectKey].color = `#${trimmed.replace(/^#/, "").toUpperCase()}`;
+  } else {
+    entry.effect[effectKey].color = trimmed;
+  }
+  props.devControls?.devApplyPlayRule?.(editablePlayRule.value);
+};
+
 const updateRuleEntrySlot = (entry, rawVal) => {
   if (!entry) return;
   entry.slot = Math.max(0, Math.floor(Number(rawVal) || 0));
@@ -1063,36 +1125,46 @@ const swapAllAMPairs = () => {
 };
 
 const savePlayRuleJson = async () => {
-  let existing = {};
   try {
-    const res = await fetch("./playRule.json", { cache: "no-store" });
-    if (res.ok) existing = await res.json();
-  } catch (_) {}
-  const sid = String(props.charSid || "default");
-  const infoSid = String(props.charInfo?.sid || "");
-  const resId = String(props.charInfo?.resourceId || "");
-  const targetKey =
-    (sid !== "default" && existing[sid] ? sid : null) ||
-    (infoSid && existing[infoSid] ? infoSid : null) ||
-    (resId && existing[resId] ? resId : null) ||
-    (sid !== "default" ? sid : "default");
-  const prevTarget = existing[targetKey] && typeof existing[targetKey] === "object" ? existing[targetKey] : {};
-  const nextCharRule = structuredClone(prevTarget);
-  for (const key of Object.keys(editablePlayRule.value)) {
-    if (NON_INTERACTIVE_RULE_KEYS.has(key) || editablePlayRule.value[key] == null) continue;
-    if (key === "pat1" && "pat" in prevTarget && !("pat1" in prevTarget)) {
-      nextCharRule.pat = structuredClone(editablePlayRule.value.pat1);
-      continue;
+    let existing = {};
+    try {
+      const res = await fetch("./playRule.json", { cache: "no-store" });
+      if (res.ok) existing = await res.json();
+    } catch (_) {}
+    const sid = String(props.charSid || "default");
+    const infoSid = String(props.charInfo?.sid || "");
+    const resId = String(props.charInfo?.resourceId || "");
+    const targetKey =
+      (sid !== "default" && existing[sid] ? sid : null) ||
+      (infoSid && existing[infoSid] ? infoSid : null) ||
+      (resId && existing[resId] ? resId : null) ||
+      (sid !== "default" ? sid : "default");
+    const prevTarget = existing[targetKey] && typeof existing[targetKey] === "object" ? existing[targetKey] : {};
+    const nextCharRule = clonePlain(prevTarget);
+    for (const key of Object.keys(editablePlayRule.value)) {
+      if (NON_INTERACTIVE_RULE_KEYS.has(key) || editablePlayRule.value[key] == null) continue;
+      if (key === "pat1" && "pat" in prevTarget && !("pat1" in prevTarget)) {
+        nextCharRule.pat = clonePlain(editablePlayRule.value.pat1);
+        continue;
+      }
+      if (key === "cheek" && "chin" in prevTarget && !("cheek" in prevTarget)) {
+        nextCharRule.chin = clonePlain(editablePlayRule.value.cheek);
+        continue;
+      }
+      nextCharRule[key] = clonePlain(editablePlayRule.value[key]);
     }
-    if (key === "cheek" && "chin" in prevTarget && !("cheek" in prevTarget)) {
-      nextCharRule.chin = structuredClone(editablePlayRule.value.cheek);
-      continue;
+    if (Array.isArray(editablePlayRule.value.start)) {
+      nextCharRule.start = clonePlain(editablePlayRule.value.start);
     }
-    nextCharRule[key] = structuredClone(editablePlayRule.value[key]);
+    if (Array.isArray(editablePlayRule.value.idle)) {
+      nextCharRule.idle = clonePlain(editablePlayRule.value.idle);
+    }
+    const merged = { ...existing, [targetKey]: nextCharRule };
+    const result = await saveDevFile("playRule.json", { content: merged });
+    flashCopyStatus(result.ok ? "Saved playRule.json!" : `Save failed: ${result.error}`);
+  } catch (err) {
+    flashCopyStatus(`Save failed: ${err?.message || err}`);
   }
-  const merged = { ...existing, [targetKey]: nextCharRule };
-  const result = await saveDevFile("playRule.json", { content: merged });
-  flashCopyStatus(result.ok ? "Saved playRule.json!" : `Save failed: ${result.error}`);
 };
 
 const setCanvasZoom = (val) => {
@@ -1613,7 +1685,13 @@ onUnmounted(() => {
 
         <div class="dbp-scrubber">
           <div class="dbp-slot-head">
-            <span>PlayRule Slots ({{ interactiveRuleGroups.length }})</span>
+            <button
+              type="button"
+              class="dbp-btn"
+              @click="playRuleExpanded = !playRuleExpanded"
+            >
+              {{ playRuleExpanded ? "▾" : "▸" }} PlayRule Slots ({{ interactiveRuleGroups.length }})
+            </button>
             <div class="dbp-row">
               <button
                 type="button"
@@ -1628,7 +1706,61 @@ onUnmounted(() => {
               </button>
             </div>
           </div>
-          <div class="dbp-rule-groups">
+          <div v-show="playRuleExpanded" class="dbp-rule-groups">
+            <div v-if="startIdleFadeRows.length" class="dbp-rule-group">
+              <div class="dbp-rule-header">
+                <span>Start / Idle Fade</span>
+              </div>
+              <div v-for="row in startIdleFadeRows" :key="row.id" class="dbp-fade-item">
+                <div class="dbp-fade-head">
+                  <label class="dbp-fade-toggle">
+                    <input
+                      type="checkbox"
+                      class="dbp-check"
+                      :checked="Boolean(row.entry.effect?.[row.effectKey])"
+                      @change="toggleFadeEffect(row.entry, row.effectKey, $event.target.checked)"
+                    />
+                    <span class="dbp-ellipsis">{{ row.label }}</span>
+                    <span class="dbp-anim-dur">({{ row.entry.name }})</span>
+                  </label>
+                </div>
+                <div v-if="row.entry.effect?.[row.effectKey]" class="dbp-fade-controls">
+                  <span class="dbp-slot-label">delay</span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.05"
+                    class="dbp-input dbp-fade-num"
+                    :value="row.entry.effect[row.effectKey].delay ?? 0"
+                    @input="updateFadeEffectField(row.entry, row.effectKey, 'delay', $event.target.value)"
+                  />
+                  <span class="dbp-slot-label">dur</span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.05"
+                    class="dbp-input dbp-fade-num"
+                    :value="row.entry.effect[row.effectKey].duration ?? 0.2"
+                    @input="updateFadeEffectField(row.entry, row.effectKey, 'duration', $event.target.value)"
+                  />
+                  <input
+                    type="color"
+                    class="dbp-color-swatch"
+                    :value="/^#[0-9a-f]{6}$/i.test(row.entry.effect[row.effectKey].color || '') ? row.entry.effect[row.effectKey].color : '#FFFFFF'"
+                    @input="updateFadeEffectColor(row.entry, row.effectKey, $event.target.value)"
+                  />
+                  <input
+                    type="text"
+                    maxlength="9"
+                    class="dbp-input dbp-fade-hex"
+                    placeholder="#FFFFFF"
+                    :value="row.entry.effect[row.effectKey].color ?? '#FFFFFF'"
+                    @input="updateFadeEffectColor(row.entry, row.effectKey, $event.target.value, false)"
+                    @blur="updateFadeEffectColor(row.entry, row.effectKey, $event.target.value, true)"
+                  />
+                </div>
+              </div>
+            </div>
             <div v-for="group in interactiveRuleGroups" :key="group.id" class="dbp-rule-group">
               <div class="dbp-rule-header">
                 <span>{{ group.header }}</span>
@@ -1760,7 +1892,7 @@ onUnmounted(() => {
   top: 8px;
   left: 8px;
   z-index: 9999;
-  width: 340px;
+  width: 380px;
   height: 75vh;
   min-width: 320px;
   min-height: 240px;
@@ -2127,7 +2259,7 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: 180px;
+  max-height: 220px;
   overflow-y: auto;
 }
 
@@ -2159,6 +2291,57 @@ onUnmounted(() => {
   width: 48px;
   padding: 2px 4px;
   text-align: center;
+  flex-shrink: 0;
+}
+
+.dbp-fade-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 3px;
+  border-bottom: 1px solid #1e293b;
+  min-width: 0;
+}
+
+.dbp-fade-toggle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: #e2e8f0;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.dbp-fade-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  padding-left: 18px;
+  min-width: 0;
+}
+
+.dbp-fade-num {
+  width: 52px;
+  padding: 1px 4px;
+  flex-shrink: 0;
+}
+
+.dbp-color-swatch {
+  width: 22px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid #384357;
+  border-radius: 3px;
+  background: transparent;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.dbp-fade-hex {
+  width: 66px;
+  padding: 1px 4px;
   flex-shrink: 0;
 }
 </style>

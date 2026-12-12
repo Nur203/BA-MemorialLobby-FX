@@ -1188,7 +1188,7 @@ export class CharacterObject {
   }
   _applyEffect(name, value) {
     if (!this._deps.effectArea.value) return;
-    const bgColor = value.color || "#000000";
+    const bgColor = value.color || "#FFFFFF";
     switch (name) {
       case "objectShow":
         value.target.forEach((scene) => {

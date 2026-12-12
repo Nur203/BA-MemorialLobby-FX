@@ -34,9 +34,11 @@ coverage/
 *.tsbuildinfo
 
 # Extracted Blue Archive copyrighted assets
-#public/*.skel
-#public/*.atlas
-#public/*_home*.png
-#public/bgm/
-#public/voice/
-#public/effects/
+public/*.skel
+public/*.atlas
+public/*_home*.png
+public/bgm/
+public/voice/
+public/effects/
+public/info.json
+public/glitter.json
