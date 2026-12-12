@@ -327,3 +327,11 @@ Standard slot mapping: `_M` -> `slot: 1`, `_A` -> `slot: 2`. Character-specific 
 ├── wallpaper.defaults.json        # Default WE property values
 └── package.json
 ```
+
+---
+
+## Credits & Disclaimer
+
+- **Original Blueprint / Foundation**: [Sonogami-Rinne/InteractiveBlueArchiveMemorialLobby](https://github.com/Sonogami-Rinne/InteractiveBlueArchiveMemorialLobby)
+- **Click Effect (`ba-click-fx`)**: [CialloKing/ba-click-fx](https://github.com/CialloKing/ba-click-fx)
+- **Asset Disclaimer**: All *Blue Archive* character assets, audio, and Spine data belong to **Nexon Games** and **Yostar**. This project is for non-commercial fan/educational use only; unpacked game assets are not redistributed as original work.
