@@ -188,12 +188,14 @@ const syncValidPointCounts = () => {
 
 let gl = null;
 let bokehRenderer = null;
+let isContextLost = false;
 let debugCtx = null;
 let wasClearedWhenDisabled = false;
 let lastTime = 0;
 let renderScale = 1;
 let viewW = window.innerWidth;
 let viewH = window.innerHeight;
+const getRefScale = () => clamp(Math.min(viewW / 1920, viewH / 1080), 0.5, 2.0);
 
 const bokehPools = {
   large: { beforeZoom: [], duringZoom: [], afterZoom: [] },
@@ -492,8 +494,12 @@ const clearManualPoints = () => {
 };
 
 const loadMasksForCharacter = async (isStale) => {
+  const sid =
+    props.characterSid && props.characterSid !== "default"
+      ? props.characterSid
+      : props.characterInfo?.sid || "default";
   await maskStore.loadForCharacter({
-    sid: props.characterSid,
+    sid,
     masks: props.effectConfig?.masks || props.characterInfo?.bokehMasks || {},
     fallbackMask:
       props.effectConfig?.mask ?? props.characterInfo?.bokehMask ?? null,
@@ -831,9 +837,9 @@ const copyBokehJsonConfig = async () => {
     ringFalloff: getMergedPhaseConfig("large", "beforeZoom").ringFalloff,
     timeline: getBokehTimelineConfig(),
     masks: {
-      beforeZoom: `./masks/${sid}/bokeh_beforeZoom.png`,
-      duringZoom: `./masks/${sid}/bokeh_duringZoom.png`,
-      afterZoom: `./masks/${sid}/bokeh_afterZoom.png`,
+      beforeZoom: "./masks/bokeh_beforeZoom.png",
+      duringZoom: "./masks/bokeh_duringZoom.png",
+      afterZoom: "./masks/bokeh_afterZoom.png",
     },
     layers: {
       large: {
@@ -1113,13 +1119,14 @@ const randomizeSingleBokeh = (
     midRadius + (rng() * 2 - 1) * halfSpan * Math.min(rand, 1.5);
 
   const sizeScale = getBokehSizeScale(layerKey, phaseKey);
-  const strictMinRadius = Math.max(4, cfg.minRadius) * renderScale * sizeScale;
+  const radiusScale = renderScale * sizeScale * getRefScale();
+  const strictMinRadius = Math.max(4, cfg.minRadius) * radiusScale;
   const strictMaxRadius = Math.max(
     strictMinRadius,
-    cfg.maxRadius * renderScale * sizeScale,
+    cfg.maxRadius * radiusScale,
   );
   const targetRadius = clamp(
-    radiusVal * renderScale * sizeScale,
+    radiusVal * radiusScale,
     strictMinRadius,
     strictMaxRadius,
   );
@@ -1325,13 +1332,14 @@ const initManualBokeh = (
   const radiusVal =
     midRadius + (rng() * 2 - 1) * halfSpan * Math.min(rand, 1.5);
   const sizeScale = getBokehSizeScale(layerKey, phaseKey);
-  const strictMinRadius = Math.max(4, cfg.minRadius) * renderScale * sizeScale;
+  const radiusScale = renderScale * sizeScale * getRefScale();
+  const strictMinRadius = Math.max(4, cfg.minRadius) * radiusScale;
   const strictMaxRadius = Math.max(
     strictMinRadius,
-    cfg.maxRadius * renderScale * sizeScale,
+    cfg.maxRadius * radiusScale,
   );
   const targetRadius = clamp(
-    radiusVal * renderScale * sizeScale,
+    radiusVal * radiusScale,
     strictMinRadius,
     strictMaxRadius,
   );
@@ -1563,7 +1571,7 @@ const renderFrame = (now, externalDelta) => {
     lastTime = 0;
     return;
   }
-  if (!gl || !bokehRenderer) return;
+  if (isContextLost || !gl || !bokehRenderer || gl.isContextLost?.()) return;
 
   const rawDelta = Number.isFinite(externalDelta)
     ? Math.min(externalDelta, 0.05)
@@ -1780,6 +1788,7 @@ const handleKeyDown = (e) => {
   if (!IS_DEV) return;
   const tag = e.target?.tagName;
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+  if (e.altKey || e.ctrlKey || e.metaKey) return;
   if (e.key === "b" || e.key === "B") {
     toggleDebugOpen(!debugState.open);
   }
@@ -1793,7 +1802,7 @@ const handleResize = () => {
   if (canvas) {
     canvas.width = Math.max(1, Math.round(viewW * renderScale));
     canvas.height = Math.max(1, Math.round(viewH * renderScale));
-    if (gl) gl.viewport(0, 0, canvas.width, canvas.height);
+    if (gl && !gl.isContextLost?.()) gl.viewport(0, 0, canvas.width, canvas.height);
   }
   if (IS_DEV && debugCanvasRef.value) {
     debugCanvasRef.value.width = Math.round(viewW);
@@ -1859,9 +1868,7 @@ watch(
   },
 );
 
-onMounted(async () => {
-  handleResize();
-  const canvas = bokehCanvasRef.value;
+const initBokehWebGL = (canvas) => {
   const glConfig = {
     alpha: true,
     premultipliedAlpha: true,
@@ -1871,10 +1878,42 @@ onMounted(async () => {
   gl =
     canvas.getContext("webgl2", glConfig) ||
     canvas.getContext("webgl", glConfig);
-  if (!gl) return;
+  if (!gl || gl.isContextLost?.()) return false;
   gl.viewport(0, 0, canvas.width, canvas.height);
   gl.clearColor(0, 0, 0, 0);
   bokehRenderer = createWebGLBokehRenderer(gl);
+  return Boolean(bokehRenderer);
+};
+
+const handleBokehContextLost = (e) => {
+  e.preventDefault();
+  isContextLost = true;
+  lastTime = 0;
+  if (bokehRenderer) {
+    bokehRenderer.dispose();
+    bokehRenderer = null;
+  }
+};
+
+const handleBokehContextRestored = () => {
+  if (isUnmounted) return;
+  const canvas = bokehCanvasRef.value;
+  if (!canvas) return;
+  handleResize();
+  if (initBokehWebGL(canvas)) {
+    isContextLost = false;
+    wasClearedWhenDisabled = false;
+    lastTime = 0;
+  }
+};
+
+onMounted(async () => {
+  handleResize();
+  const canvas = bokehCanvasRef.value;
+  if (!canvas) return;
+  canvas.addEventListener("webglcontextlost", handleBokehContextLost);
+  canvas.addEventListener("webglcontextrestored", handleBokehContextRestored);
+  if (!initBokehWebGL(canvas)) return;
 
   debugState.seed =
     Number(
@@ -1909,9 +1948,22 @@ onUnmounted(() => {
     window.removeEventListener("pointerup", onDebugPointerUp);
   }
   window.removeEventListener("resize", handleResize);
+  const canvas = bokehCanvasRef.value;
+  if (canvas) {
+    canvas.removeEventListener("webglcontextlost", handleBokehContextLost);
+    canvas.removeEventListener("webglcontextrestored", handleBokehContextRestored);
+  }
   clearTimeout(statusTimer);
-  if (bokehRenderer) bokehRenderer.dispose();
-  if (gl) gl.getExtension("WEBGL_lose_context")?.loseContext();
+  if (bokehRenderer) {
+    bokehRenderer.dispose();
+    bokehRenderer = null;
+  }
+  if (gl) {
+    if (!gl.isContextLost?.()) {
+      gl.getExtension("WEBGL_lose_context")?.loseContext();
+    }
+    gl = null;
+  }
 });
 
 defineExpose({

@@ -324,6 +324,47 @@ function createProgram(gl, vsSource, fsSource) {
   return program;
 }
 
+const resolvedEffectsBaseDirMap = new Map();
+
+const parseEffectUrl = (url) => {
+  const m = String(url || "").match(/^\.?\/?effects\/(?:([^/]+)\/)?([^/]+\.json)$/i);
+  if (!m) return null;
+  const nestedSid = m[1] || null;
+  const fileName = m[2];
+  return {
+    nestedSid,
+    fileName,
+    flatBase: "./effects/",
+    legacyBase: nestedSid ? `./effects/${nestedSid}/` : null,
+  };
+};
+
+const loadEffectConfig = async (url) => {
+  const parsed = parseEffectUrl(url);
+  if (!parsed) return loadJsonCached(url).catch(() => null);
+  const { nestedSid, fileName, flatBase, legacyBase } = parsed;
+  const cacheKey = nestedSid || "default";
+  const cachedBase = resolvedEffectsBaseDirMap.get(cacheKey);
+  const candidates = [];
+  const addCandidate = (base, targetUrl) => {
+    if (!targetUrl || candidates.some((c) => c.url === targetUrl)) return;
+    candidates.push({ base, url: targetUrl });
+  };
+  if (cachedBase) addCandidate(cachedBase, `${cachedBase}${fileName}`);
+  addCandidate(flatBase, `${flatBase}${fileName}`);
+  if (legacyBase) addCandidate(legacyBase, `${legacyBase}${fileName}`);
+  addCandidate(null, url);
+
+  for (const cand of candidates) {
+    try {
+      const cfg = await loadJsonCached(cand.url);
+      if (cand.base) resolvedEffectsBaseDirMap.set(cacheKey, cand.base);
+      return cfg;
+    } catch (_) {}
+  }
+  return null;
+};
+
 export async function createUnityPostProcessController(
   jsonUrls = [],
   gl,
@@ -332,9 +373,12 @@ export async function createUnityPostProcessController(
 ) {
   if (!Array.isArray(jsonUrls) || jsonUrls.length === 0 || !gl) return null;
 
-  const rawConfigs = await Promise.all(
-    jsonUrls.map((url) => loadJsonCached(url).catch(() => null)),
-  );
+  const firstCfg = await loadEffectConfig(jsonUrls[0]);
+  const restCfgs =
+    jsonUrls.length > 1
+      ? await Promise.all(jsonUrls.slice(1).map((url) => loadEffectConfig(url)))
+      : [];
+  const rawConfigs = [firstCfg, ...restCfgs];
   if (gl.isContextLost?.()) return null;
 
   const byName = {};
@@ -369,6 +413,7 @@ export async function createUnityPostProcessController(
     ? Math.min(2, gl.getParameter(gl.MAX_SAMPLES) || 0)
     : 0;
   const useMsaa = isWebGL2 && msaaSamples > 1;
+  let destroyed = false;
   let program = null;
   let posLoc = -1;
   let uniforms = null;
@@ -381,6 +426,7 @@ export async function createUnityPostProcessController(
   let targetHeight = 0;
 
   const resize = (nextW, nextH) => {
+    if (destroyed || !gl || gl.isContextLost?.()) return;
     const w = Math.max(1, Math.round(Number(nextW) || 1));
     const h = Math.max(1, Math.round(Number(nextH) || 1));
     if (w === targetWidth && h === targetHeight) return;
@@ -518,19 +564,27 @@ export async function createUnityPostProcessController(
     gl.useProgram(null);
   } catch (err) {
     console.warn("[postProcess]", err);
-    if (texture) gl.deleteTexture(texture);
-    if (msaaColorRb) gl.deleteRenderbuffer(msaaColorRb);
-    if (msaaFbo) gl.deleteFramebuffer(msaaFbo);
-    if (fbo) gl.deleteFramebuffer(fbo);
-    if (vbo) gl.deleteBuffer(vbo);
-    if (program) gl.deleteProgram(program);
+    if (gl && !gl.isContextLost?.()) {
+      if (texture) gl.deleteTexture(texture);
+      if (msaaColorRb) gl.deleteRenderbuffer(msaaColorRb);
+      if (msaaFbo) gl.deleteFramebuffer(msaaFbo);
+      if (fbo) gl.deleteFramebuffer(fbo);
+      if (vbo) gl.deleteBuffer(vbo);
+      if (program) gl.deleteProgram(program);
+    }
+    texture = null;
+    msaaColorRb = null;
+    msaaFbo = null;
+    fbo = null;
+    vbo = null;
+    program = null;
+    uniforms = null;
     return null;
   }
 
   let currentPostExposure = 0.0;
   let currentDofRadius = 0.0;
   let introAnimFrame = null;
-  let destroyed = false;
   let introPaused = false;
   let introStartTime = 0;
   let introDurationMs = 1400;
@@ -547,7 +601,7 @@ export async function createUnityPostProcessController(
   };
 
   const syncToggleUniforms = () => {
-    if (destroyed) return;
+    if (destroyed || !gl || gl.isContextLost?.()) return;
     gl.useProgram(program);
     gl.uniform1i(uniforms.uUseLGG, lgg && effectToggles.liftGammaGain ? 1 : 0);
     gl.uniform1i(
@@ -625,11 +679,13 @@ export async function createUnityPostProcessController(
   };
 
   const bindSceneTarget = () => {
+    if (destroyed || !gl || gl.isContextLost?.()) return;
     gl.bindFramebuffer(gl.FRAMEBUFFER, useMsaa ? msaaFbo : fbo);
     gl.viewport(0, 0, targetWidth, targetHeight);
   };
 
   const renderToScreen = () => {
+    if (destroyed || !gl || gl.isContextLost?.()) return;
     if (useMsaa) {
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, msaaFbo);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, fbo);
@@ -684,12 +740,21 @@ export async function createUnityPostProcessController(
     cancelAnimationFrame(introAnimFrame);
     introAnimFrame = null;
     introPausedAt = 0;
-    gl.deleteTexture(texture);
-    if (msaaColorRb) gl.deleteRenderbuffer(msaaColorRb);
-    if (msaaFbo) gl.deleteFramebuffer(msaaFbo);
-    gl.deleteFramebuffer(fbo);
-    gl.deleteBuffer(vbo);
-    gl.deleteProgram(program);
+    if (gl && !gl.isContextLost?.()) {
+      if (texture) gl.deleteTexture(texture);
+      if (msaaColorRb) gl.deleteRenderbuffer(msaaColorRb);
+      if (msaaFbo) gl.deleteFramebuffer(msaaFbo);
+      if (fbo) gl.deleteFramebuffer(fbo);
+      if (vbo) gl.deleteBuffer(vbo);
+      if (program) gl.deleteProgram(program);
+    }
+    texture = null;
+    msaaColorRb = null;
+    msaaFbo = null;
+    fbo = null;
+    vbo = null;
+    program = null;
+    uniforms = null;
   };
 
   return {
@@ -701,5 +766,6 @@ export async function createUnityPostProcessController(
     setPaused,
     isBypassed,
     destroy,
+    dispose: destroy,
   };
 }

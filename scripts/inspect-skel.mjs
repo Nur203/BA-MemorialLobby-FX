@@ -7,74 +7,80 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, "..");
 
-const arg = process.argv[2];
-if (!arg) {
-  console.error("Usage: npm run inspect:skel <path-or-resourceId>");
-  process.exit(1);
+export function parseSkelFile(skelPath) {
+  const spineRuntimePath = path.join(rootDir, "public", "js", "spine-webgl-4.2.js");
+  const ctx = {
+    window: {},
+    self: {},
+    console,
+    Float32Array,
+    Int32Array,
+    Uint8Array,
+    Uint16Array,
+    Int16Array,
+    DataView,
+    ArrayBuffer,
+    Math,
+    Number,
+    String,
+    Object,
+    Array,
+    Map,
+    Set,
+    Error,
+    RegExp,
+    Date,
+    performance: { now: () => 0 },
+  };
+  ctx.window = ctx;
+  ctx.self = ctx;
+  vm.runInNewContext(fs.readFileSync(spineRuntimePath, "utf8"), ctx);
+
+  const { spine } = ctx;
+  const mockAtlas = {
+    findRegion: () => ({
+      name: "r",
+      width: 1,
+      height: 1,
+      originalWidth: 1,
+      originalHeight: 1,
+      offsetX: 0,
+      offsetY: 0,
+      degrees: 0,
+      u: 0,
+      v: 0,
+      u2: 1,
+      v2: 1,
+      texture: {},
+      page: {},
+    }),
+  };
+  const sb = new spine.SkeletonBinary(new spine.AtlasAttachmentLoader(mockAtlas));
+  return sb.readSkeletonData(new Uint8Array(fs.readFileSync(skelPath)));
 }
 
-const candidates = [
-  path.resolve(arg),
-  path.join(rootDir, "public", arg),
-  path.join(rootDir, "public", `${arg}.skel`),
-  path.join(rootDir, "public", `${arg}_home.skel`),
-];
-const skelPath = candidates.find((p) => fs.existsSync(p) && fs.statSync(p).isFile());
-if (!skelPath) {
-  console.error(`Error: .skel file not found for "${arg}".`);
-  console.error("Usage: npm run inspect:skel <path-or-resourceId>");
-  process.exit(1);
-}
+const isCliEntry = process.argv[1] && path.resolve(process.argv[1]) === __filename;
+if (isCliEntry) {
+  const arg = process.argv[2];
+  if (!arg) {
+    console.error("Usage: npm run inspect:skel <path-or-resourceId>");
+    process.exit(1);
+  }
 
-const spineRuntimePath = path.join(rootDir, "public", "js", "spine-webgl-4.2.js");
-const ctx = {
-  window: {},
-  self: {},
-  console,
-  Float32Array,
-  Int32Array,
-  Uint8Array,
-  Uint16Array,
-  Int16Array,
-  DataView,
-  ArrayBuffer,
-  Math,
-  Number,
-  String,
-  Object,
-  Array,
-  Map,
-  Set,
-  Error,
-  RegExp,
-  Date,
-  performance: { now: () => 0 },
-};
-ctx.window = ctx;
-ctx.self = ctx;
-vm.runInNewContext(fs.readFileSync(spineRuntimePath, "utf8"), ctx);
+  const candidates = [
+    path.resolve(arg),
+    path.join(rootDir, "public", arg),
+    path.join(rootDir, "public", `${arg}.skel`),
+    path.join(rootDir, "public", `${arg}_home.skel`),
+  ];
+  const skelPath = candidates.find((p) => fs.existsSync(p) && fs.statSync(p).isFile());
+  if (!skelPath) {
+    console.error(`Error: .skel file not found for "${arg}".`);
+    console.error("Usage: npm run inspect:skel <path-or-resourceId>");
+    process.exit(1);
+  }
 
-const { spine } = ctx;
-const mockAtlas = {
-  findRegion: () => ({
-    name: "r",
-    width: 1,
-    height: 1,
-    originalWidth: 1,
-    originalHeight: 1,
-    offsetX: 0,
-    offsetY: 0,
-    degrees: 0,
-    u: 0,
-    v: 0,
-    u2: 1,
-    v2: 1,
-    texture: {},
-    page: {},
-  }),
-};
-const sb = new spine.SkeletonBinary(new spine.AtlasAttachmentLoader(mockAtlas));
-const skelData = sb.readSkeletonData(new Uint8Array(fs.readFileSync(skelPath)));
+  const skelData = parseSkelFile(skelPath);
 
 const findBoneCI = (names) => {
   for (const target of names) {
@@ -393,7 +399,8 @@ console.log("\n=== AUDIO EVENTS ===");
 if (audioEvents.size === 0) {
   console.log("none");
 } else {
-  for (const [evName, ogg] of audioEvents.entries()) {
-    console.log(`${evName} -> ${ogg}`);
+    for (const [evName, ogg] of audioEvents.entries()) {
+      console.log(`${evName} -> ${ogg}`);
+    }
   }
 }

@@ -193,6 +193,60 @@ export const createBokehMaskStore = ({ isDev, loadImageCached, clamp }) => {
     extractValidPointsForPhase(phase);
   };
 
+  const resolvedMaskDirBySid = new Map();
+
+  const isImageAvailable = async (url) => {
+    if (!url || url.startsWith("data:") || !/^https?:$/i.test(window.location.protocol)) {
+      return true;
+    }
+    try {
+      const res = await fetch(url, { method: "HEAD" });
+      const ct = (res.headers.get("content-type") || "").toLowerCase();
+      return res.ok && ct.startsWith("image/");
+    } catch (_) {
+      return false;
+    }
+  };
+
+  const getMaskCandidates = (sourceUrl, sid, phase) => {
+    if (sourceUrl && /^(?:data:|https?:)/i.test(sourceUrl)) {
+      return [{ dir: null, url: sourceUrl }];
+    }
+    const raw = sourceUrl ? String(sourceUrl) : "";
+    const nestedMatch = raw.match(/^\.?\/?masks\/([^/]+)\/([^/]+)$/i);
+    const flatMatch = raw.match(/^\.?\/?masks\/([^/]+)$/i);
+    const fileName = nestedMatch
+      ? nestedMatch[2]
+      : flatMatch
+        ? flatMatch[1]
+        : raw && !raw.includes("/")
+          ? raw
+          : `bokeh_${phase}.png`;
+
+    const cacheKey = sid || "default";
+    const cachedDir = resolvedMaskDirBySid.get(cacheKey);
+    const candidates = [];
+    const add = (dir, url) => {
+      if (!url || candidates.some((c) => c.url === url)) return;
+      candidates.push({ dir, url });
+    };
+
+    if (nestedMatch) {
+      add(`./masks/${nestedMatch[1]}/`, raw);
+      if (cachedDir) add(cachedDir, `${cachedDir}${fileName}`);
+      add("./masks/", `./masks/${fileName}`);
+      if (sid && sid !== "default") add(`./masks/${sid}/`, `./masks/${sid}/${fileName}`);
+      add("./masks/default/", `./masks/default/${fileName}`);
+    } else {
+      if (cachedDir) add(cachedDir, `${cachedDir}${fileName}`);
+      add("./masks/", `./masks/${fileName}`);
+      if (sid && sid !== "default") add(`./masks/${sid}/`, `./masks/${sid}/${fileName}`);
+      add("./masks/default/", `./masks/default/${fileName}`);
+      if (raw && raw !== `./masks/${fileName}`) add(null, raw);
+    }
+    return candidates;
+  };
+
   const loadForCharacter = async ({
     sid,
     masks = {},
@@ -207,24 +261,37 @@ export const createBokehMaskStore = ({ isDev, loadImageCached, clamp }) => {
       } catch (_) {}
     }
 
-    await Promise.all(
-      PHASES.map(async (phase) => {
-        const sourceUrl = isDev
-          ? savedMap?.[phase] || masks[phase] || fallbackMask
-          : masks[phase] || fallbackMask;
-
-        if (sourceUrl) {
-          try {
-            await drawImageToMaskBuffer(phase, sourceUrl, isStale);
-            return;
-          } catch (err) {
-            console.warn(`Gagal memuat mask [${phase}], memakai default:`, err);
-          }
+    const loadPhase = async (phase) => {
+      const savedUrl = isDev ? savedMap?.[phase] : null;
+      if (savedUrl) {
+        try {
+          await drawImageToMaskBuffer(phase, savedUrl, isStale);
+          return;
+        } catch (err) {
+          console.warn(`Gagal memuat mask [${phase}], memakai default:`, err);
         }
-        if (isStale?.()) return;
-        fillDefaultCornerMaskForPhase(phase);
-      }),
-    );
+      }
+      const sourceUrl = masks[phase] || fallbackMask || null;
+      const candidates = getMaskCandidates(sourceUrl, sid, phase);
+      for (const cand of candidates) {
+        if (!(await isImageAvailable(cand.url))) continue;
+        try {
+          await drawImageToMaskBuffer(phase, cand.url, isStale);
+          if (cand.dir) resolvedMaskDirBySid.set(sid || "default", cand.dir);
+          return;
+        } catch (_) {}
+      }
+      if (isStale?.()) return;
+      fillDefaultCornerMaskForPhase(phase);
+    };
+
+    if (PHASES.length > 0) {
+      await loadPhase(PHASES[0]);
+      if (isStale?.()) return;
+      if (PHASES.length > 1) {
+        await Promise.all(PHASES.slice(1).map((phase) => loadPhase(phase)));
+      }
+    }
   };
 
   const exportPhasePng = (phase) => {

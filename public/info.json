@@ -1,14 +1,14 @@
 {
   "default": {
-    "sid": "CH0379",
-    "resourceId": "CH0379",
-    "bgm": "Track_265.ogg",
+    "sid": "CH0317",
+    "resourceId": "CH0317",
+    "bgm": "Track_239.ogg",
     "postProcessFiles": [
-      "./effects/CH0379/LiftGammaGain.json",
-      "./effects/CH0379/ColorAdjustments.json",
-      "./effects/CH0379/ChromaticAberration.json",
-      "./effects/CH0379/DepthOfField.json",
-      "./effects/CH0379/PaniniProjection.json"
+      "./effects/CH0317/LiftGammaGain.json",
+      "./effects/CH0317/ColorAdjustments.json",
+      "./effects/CH0317/ChromaticAberration.json",
+      "./effects/CH0317/DepthOfField.json",
+      "./effects/CH0317/PaniniProjection.json"
     ],
     "maskCameraTrack": {
       "beforeZoom": {
@@ -18,7 +18,7 @@
         "zoomMultiplier": 1
       },
       "duringZoom": {
-        "pan": true,
+        "pan": false,
         "zoom": true,
         "absoluteZoom": false,
         "zoomMultiplier": 1
@@ -30,41 +30,32 @@
         "zoomMultiplier": 1
       }
     },
+    "slotOverrides": {
+      "D_Lamp_Light*": 0.65,
+      "Light_01": 0.25,
+      "lense_flares_03": 0.65
+    },
     "cameraBone": "All_Layer",
-    "panBone": "PC",
+    "panBone": "BG_Layer",
     "scale": 1,
     "bones": {
-      "pat1": {
-        "hitbox": "Touch_Point",
-        "control": "Touch_Point_Rot"
-      },
-      "pat2": {
-        "hitbox": "Hair_rot_1",
-        "control": "Touch_Point_Rot"
-      },
-      "look": "Touch_Eye_Key",
-      "talk": "Spine_02"
+      "pat1": "Touch_Point_Key",
+      "look": "Touch_Eye",
+      "talk": "Torso_02"
     },
     "pat1Bounds": [
-      0.0913,
-      0.0617,
-      0.0109,
-      -0.0132,
-      -1.1042
-    ],
-    "pat2Bounds": [
-      0.1006,
-      0.0893,
-      -0.0094,
-      -0.0179,
-      -1.1037
+      0.0773,
+      0.0842,
+      0.0084,
+      -0.0485,
+      0.4657
     ],
     "talkBounds": [
-      0.1169,
-      0.3949,
-      0.1172,
-      -0.0129,
-      -1.2341
+      0.1407,
+      0.3571,
+      0.0068,
+      -0.0713,
+      0.3811
     ]
   }
 }

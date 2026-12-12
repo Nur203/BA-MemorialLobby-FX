@@ -117,12 +117,14 @@ for (const phase of PHASES) {
 
 let gl = null;
 let renderer = null;
+let isContextLost = false;
 let debugCtx = null;
 let wasClearedWhenDisabled = false;
 let lastTime = 0;
 let renderScale = 1;
 let viewW = window.innerWidth;
 let viewH = window.innerHeight;
+const getRefScale = () => clamp(Math.min(viewW / 1920, viewH / 1080), 0.5, 2.0);
 
 const glitterPools = {
   beforeZoom: [],
@@ -306,7 +308,65 @@ const drawImageToMaskBuffer = async (phase, url, isStale) => {
   extractValidPointsForPhase(phase);
 };
 
+const resolvedMaskDirBySid = new Map();
+
+const isImageAvailable = async (url) => {
+  if (!url || url.startsWith("data:") || !/^https?:$/i.test(window.location.protocol)) {
+    return true;
+  }
+  try {
+    const res = await fetch(url, { method: "HEAD" });
+    const ct = (res.headers.get("content-type") || "").toLowerCase();
+    return res.ok && ct.startsWith("image/");
+  } catch (_) {
+    return false;
+  }
+};
+
+const getGlitterMaskCandidates = (sourceUrl, sid, phase) => {
+  if (sourceUrl && /^(?:data:|https?:)/i.test(sourceUrl)) {
+    return [{ dir: null, url: sourceUrl }];
+  }
+  const raw = sourceUrl ? String(sourceUrl) : "";
+  const nestedMatch = raw.match(/^\.?\/?masks\/([^/]+)\/([^/]+)$/i);
+  const flatMatch = raw.match(/^\.?\/?masks\/([^/]+)$/i);
+  const fileName = nestedMatch
+    ? nestedMatch[2]
+    : flatMatch
+      ? flatMatch[1]
+      : raw && !raw.includes("/")
+        ? raw
+        : `glitter_${phase}.png`;
+
+  const cacheKey = sid || "default";
+  const cachedDir = resolvedMaskDirBySid.get(cacheKey);
+  const candidates = [];
+  const add = (dir, url) => {
+    if (!url || candidates.some((c) => c.url === url)) return;
+    candidates.push({ dir, url });
+  };
+
+  if (nestedMatch) {
+    add(`./masks/${nestedMatch[1]}/`, raw);
+    if (cachedDir) add(cachedDir, `${cachedDir}${fileName}`);
+    add("./masks/", `./masks/${fileName}`);
+    if (sid && sid !== "default") add(`./masks/${sid}/`, `./masks/${sid}/${fileName}`);
+    add("./masks/default/", `./masks/default/${fileName}`);
+  } else {
+    if (cachedDir) add(cachedDir, `${cachedDir}${fileName}`);
+    add("./masks/", `./masks/${fileName}`);
+    if (sid && sid !== "default") add(`./masks/${sid}/`, `./masks/${sid}/${fileName}`);
+    add("./masks/default/", `./masks/default/${fileName}`);
+    if (raw && raw !== `./masks/${fileName}`) add(null, raw);
+  }
+  return candidates;
+};
+
 const loadMasksForCharacter = async (isStale) => {
+  const sid =
+    props.characterSid && props.characterSid !== "default"
+      ? props.characterSid
+      : props.characterInfo?.sid || "default";
   let savedMap = null;
   if (IS_DEV) {
     try {
@@ -321,24 +381,35 @@ const loadMasksForCharacter = async (isStale) => {
   const fallbackSingleMask =
     props.effectConfig?.mask ?? props.characterInfo?.glitterMask ?? null;
 
-  await Promise.all(
-    PHASES.map(async (phase) => {
-      const sourceUrl = IS_DEV
-        ? savedMap?.[phase] || infoMasks[phase] || fallbackSingleMask
-        : infoMasks[phase] || fallbackSingleMask;
+  const loadPhase = async (phase) => {
+    const savedUrl = IS_DEV ? savedMap?.[phase] : null;
+    if (savedUrl) {
+      try {
+        await drawImageToMaskBuffer(phase, savedUrl, isStale);
+        return;
+      } catch (_) {}
+    }
+    const sourceUrl = infoMasks[phase] || fallbackSingleMask || null;
+    const candidates = getGlitterMaskCandidates(sourceUrl, sid, phase);
+    for (const cand of candidates) {
+      if (!(await isImageAvailable(cand.url))) continue;
+      try {
+        await drawImageToMaskBuffer(phase, cand.url, isStale);
+        if (cand.dir) resolvedMaskDirBySid.set(sid || "default", cand.dir);
+        return;
+      } catch (_) {}
+    }
+    if (isStale?.()) return;
+    fillFullMaskForPhase(phase);
+  };
 
-      if (sourceUrl) {
-        try {
-          await drawImageToMaskBuffer(phase, sourceUrl, isStale);
-          return;
-        } catch (err) {
-          console.warn(`Gagal memuat glitter mask [${phase}]:`, err);
-        }
-      }
-      if (isStale?.()) return;
-      fillFullMaskForPhase(phase);
-    }),
-  );
+  if (PHASES.length > 0) {
+    await loadPhase(PHASES[0]);
+    if (isStale?.()) return;
+    if (PHASES.length > 1) {
+      await Promise.all(PHASES.slice(1).map((phase) => loadPhase(phase)));
+    }
+  }
 };
 
 const paintAtClientPos = (clientX, clientY, mode) => {
@@ -567,9 +638,9 @@ const copyGlitterJson = async () => {
     seed: debugState.seed,
     timeline: getTimeline(),
     masks: {
-      beforeZoom: `./masks/${sid}/glitter_beforeZoom.png`,
-      duringZoom: `./masks/${sid}/glitter_duringZoom.png`,
-      afterZoom: `./masks/${sid}/glitter_afterZoom.png`,
+      beforeZoom: "./masks/glitter_beforeZoom.png",
+      duringZoom: "./masks/glitter_duringZoom.png",
+      afterZoom: "./masks/glitter_afterZoom.png",
     },
     layers: {
       beforeZoom: getPhaseConfig("beforeZoom"),
@@ -586,7 +657,7 @@ const copyGlitterJson = async () => {
 };
 
 const createWebGLGlitterRenderer = (glCtx) => {
-  if (!glCtx) return null;
+  if (!glCtx || glCtx.isContextLost?.()) return null;
   const vsSource = `
     attribute vec2 a_pos;
     attribute vec2 a_uv;
@@ -616,6 +687,7 @@ const createWebGLGlitterRenderer = (glCtx) => {
 
   const compile = (type, src) => {
     const s = glCtx.createShader(type);
+    if (!s) return null;
     glCtx.shaderSource(s, src);
     glCtx.compileShader(s);
     if (!glCtx.getShaderParameter(s, glCtx.COMPILE_STATUS)) {
@@ -633,7 +705,12 @@ const createWebGLGlitterRenderer = (glCtx) => {
     return null;
   }
 
-  const program = glCtx.createProgram();
+  let program = glCtx.createProgram();
+  if (!program) {
+    glCtx.deleteShader(vs);
+    glCtx.deleteShader(fs);
+    return null;
+  }
   glCtx.attachShader(program, vs);
   glCtx.attachShader(program, fs);
   glCtx.linkProgram(program);
@@ -644,7 +721,12 @@ const createWebGLGlitterRenderer = (glCtx) => {
     return null;
   }
 
-  const buffer = glCtx.createBuffer();
+  let buffer = glCtx.createBuffer();
+  if (!buffer) {
+    glCtx.deleteProgram(program);
+    return null;
+  }
+  let disposed = false;
   const aPos = glCtx.getAttribLocation(program, "a_pos");
   const aUv = glCtx.getAttribLocation(program, "a_uv");
   const aColor = glCtx.getAttribLocation(program, "a_color");
@@ -685,7 +767,7 @@ const createWebGLGlitterRenderer = (glCtx) => {
       vertexCount += 6;
     },
     flush() {
-      if (vertexCount === 0) return;
+      if (disposed || vertexCount === 0 || !glCtx || glCtx.isContextLost?.()) return;
       glCtx.useProgram(program);
       glCtx.bindBuffer(glCtx.ARRAY_BUFFER, buffer);
       glCtx.bufferSubData(
@@ -720,8 +802,14 @@ const createWebGLGlitterRenderer = (glCtx) => {
       glCtx.useProgram(null);
     },
     dispose() {
-      glCtx.deleteBuffer(buffer);
-      glCtx.deleteProgram(program);
+      if (disposed) return;
+      disposed = true;
+      if (glCtx && !glCtx.isContextLost?.()) {
+        if (buffer) glCtx.deleteBuffer(buffer);
+        if (program) glCtx.deleteProgram(program);
+      }
+      buffer = null;
+      program = null;
     },
   };
 };
@@ -773,7 +861,7 @@ const renderFrame = (now, externalDelta) => {
     lastTime = 0;
     return;
   }
-  if (!gl || !renderer) return;
+  if (isContextLost || !gl || !renderer || gl.isContextLost?.()) return;
 
   const rawDelta = Number.isFinite(externalDelta)
     ? Math.min(externalDelta, 0.05)
@@ -925,7 +1013,7 @@ const renderFrame = (now, externalDelta) => {
       renderer.pushPoint(
         worldX * w,
         worldY * h,
-        p.size * (0.65 + 0.45 * twinkle) * camScale,
+        p.size * (0.65 + 0.45 * twinkle) * camScale * getRefScale(),
         w,
         h,
         normR,
@@ -944,6 +1032,7 @@ const handleKeyDown = (e) => {
   if (!IS_DEV) return;
   const tag = e.target?.tagName;
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+  if (e.altKey || e.ctrlKey || e.metaKey) return;
   if (e.key === "g" || e.key === "G") {
     debugState.open = !debugState.open;
   }
@@ -957,7 +1046,7 @@ const handleResize = () => {
   if (canvas) {
     canvas.width = Math.max(1, Math.round(viewW * renderScale));
     canvas.height = Math.max(1, Math.round(viewH * renderScale));
-    if (gl) gl.viewport(0, 0, canvas.width, canvas.height);
+    if (gl && !gl.isContextLost?.()) gl.viewport(0, 0, canvas.width, canvas.height);
   }
   if (IS_DEV && debugCanvasRef.value) {
     debugCanvasRef.value.width = Math.round(viewW);
@@ -1008,9 +1097,7 @@ watch(
   },
 );
 
-onMounted(async () => {
-  handleResize();
-  const canvas = glitterCanvasRef.value;
+const initGlitterWebGL = (canvas) => {
   const glConfig = {
     alpha: true,
     premultipliedAlpha: true,
@@ -1020,10 +1107,42 @@ onMounted(async () => {
   gl =
     canvas.getContext("webgl2", glConfig) ||
     canvas.getContext("webgl", glConfig);
-  if (!gl) return;
+  if (!gl || gl.isContextLost?.()) return false;
   gl.viewport(0, 0, canvas.width, canvas.height);
   gl.clearColor(0, 0, 0, 0);
   renderer = createWebGLGlitterRenderer(gl);
+  return Boolean(renderer);
+};
+
+const handleGlitterContextLost = (e) => {
+  e.preventDefault();
+  isContextLost = true;
+  lastTime = 0;
+  if (renderer) {
+    renderer.dispose();
+    renderer = null;
+  }
+};
+
+const handleGlitterContextRestored = () => {
+  if (isUnmounted) return;
+  const canvas = glitterCanvasRef.value;
+  if (!canvas) return;
+  handleResize();
+  if (initGlitterWebGL(canvas)) {
+    isContextLost = false;
+    wasClearedWhenDisabled = false;
+    lastTime = 0;
+  }
+};
+
+onMounted(async () => {
+  handleResize();
+  const canvas = glitterCanvasRef.value;
+  if (!canvas) return;
+  canvas.addEventListener("webglcontextlost", handleGlitterContextLost);
+  canvas.addEventListener("webglcontextrestored", handleGlitterContextRestored);
+  if (!initGlitterWebGL(canvas)) return;
 
   debugState.seed =
     Number(
@@ -1058,9 +1177,22 @@ onUnmounted(() => {
     window.removeEventListener("pointerup", onHudDragEnd);
   }
   window.removeEventListener("resize", handleResize);
+  const canvas = glitterCanvasRef.value;
+  if (canvas) {
+    canvas.removeEventListener("webglcontextlost", handleGlitterContextLost);
+    canvas.removeEventListener("webglcontextrestored", handleGlitterContextRestored);
+  }
   clearTimeout(statusTimer);
-  if (renderer) renderer.dispose();
-  if (gl) gl.getExtension("WEBGL_lose_context")?.loseContext();
+  if (renderer) {
+    renderer.dispose();
+    renderer = null;
+  }
+  if (gl) {
+    if (!gl.isContextLost?.()) {
+      gl.getExtension("WEBGL_lose_context")?.loseContext();
+    }
+    gl = null;
+  }
 });
 
 defineExpose({

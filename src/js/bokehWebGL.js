@@ -1,5 +1,5 @@
 export const createWebGLBokehRenderer = (glCtx) => {
-  if (!glCtx) return null;
+  if (!glCtx || glCtx.isContextLost?.()) return null;
   const vsSource = `
     attribute vec2 a_pos;
     attribute vec2 a_uv;
@@ -47,6 +47,7 @@ export const createWebGLBokehRenderer = (glCtx) => {
 
   const compile = (type, src) => {
     const s = glCtx.createShader(type);
+    if (!s) return null;
     glCtx.shaderSource(s, src);
     glCtx.compileShader(s);
     if (!glCtx.getShaderParameter(s, glCtx.COMPILE_STATUS)) {
@@ -64,7 +65,12 @@ export const createWebGLBokehRenderer = (glCtx) => {
     return null;
   }
 
-  const program = glCtx.createProgram();
+  let program = glCtx.createProgram();
+  if (!program) {
+    glCtx.deleteShader(vs);
+    glCtx.deleteShader(fs);
+    return null;
+  }
   glCtx.attachShader(program, vs);
   glCtx.attachShader(program, fs);
   glCtx.linkProgram(program);
@@ -75,7 +81,12 @@ export const createWebGLBokehRenderer = (glCtx) => {
     return null;
   }
 
-  const buffer = glCtx.createBuffer();
+  let buffer = glCtx.createBuffer();
+  if (!buffer) {
+    glCtx.deleteProgram(program);
+    return null;
+  }
+  let disposed = false;
   const aPos = glCtx.getAttribLocation(program, "a_pos");
   const aUv = glCtx.getAttribLocation(program, "a_uv");
   const aColor = glCtx.getAttribLocation(program, "a_color");
@@ -146,7 +157,7 @@ export const createWebGLBokehRenderer = (glCtx) => {
       vertexCount += 6;
     },
     flush() {
-      if (vertexCount === 0) return;
+      if (disposed || vertexCount === 0 || !glCtx || glCtx.isContextLost?.()) return;
       glCtx.useProgram(program);
       glCtx.bindBuffer(glCtx.ARRAY_BUFFER, buffer);
       glCtx.bufferSubData(
@@ -200,8 +211,14 @@ export const createWebGLBokehRenderer = (glCtx) => {
       glCtx.useProgram(null);
     },
     dispose() {
-      glCtx.deleteBuffer(buffer);
-      glCtx.deleteProgram(program);
+      if (disposed) return;
+      disposed = true;
+      if (glCtx && !glCtx.isContextLost?.()) {
+        if (buffer) glCtx.deleteBuffer(buffer);
+        if (program) glCtx.deleteProgram(program);
+      }
+      buffer = null;
+      program = null;
     },
   };
 };

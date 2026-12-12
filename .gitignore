@@ -33,13 +33,10 @@ coverage/
 
 *.tsbuildinfo
 
-# Proprietary game assets
-# public/*.skel
-# public/*.atlas
-# public/*.png
-# public/bgm/
-# public/voice/
-# public/preview.gif
-# *.wav
-# *.mp3
-# *.mp4
+# Extracted Blue Archive copyrighted assets
+#public/*.skel
+#public/*.atlas
+#public/*_home*.png
+#public/bgm/
+#public/voice/
+#public/effects/

@@ -17,8 +17,8 @@ onMounted(async () => {
         const charInfo = infoData[activeSid] || {};
         currentPlay.value = {
           sid: activeSid,
-          resourceId: charInfo.resourceId || "CH0339",
-          voice: charInfo.voice || charInfo.resourceId || "CH0339",
+          resourceId: charInfo.resourceId || charInfo.sid || "",
+          voice: charInfo.voice || charInfo.resourceId || charInfo.sid || "",
         };
       }
     };

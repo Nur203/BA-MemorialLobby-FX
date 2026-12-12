@@ -2,83 +2,58 @@
   "default": [
     {
       "anim": "Talk_01",
-      "file": "ch0379_memoriallobby_1_1.ogg",
-      "subtitle": "Ahh… a tank. It’s so cool and refreshing…"
+      "file": "ch0317_memoriallobby_1_1.ogg",
+      "subtitle": "...What are you doing in a place like this?"
     },
     {
       "anim": "Talk_01",
-      "file": "ch0379_memoriallobby_1_2.ogg",
-      "subtitle": "The shade really is nice and cool…",
-      "append": true
-    },
-    {
-      "anim": "Talk_01",
-      "file": "ch0379_memoriallobby_1_3.ogg",
-      "subtitle": "What do you think of our secret base inside a tank, Sensei?"
-    },
-    {
-      "anim": "Talk_02",
-      "file": "ch0379_memoriallobby_2_1.ogg",
-      "subtitle": "…It’s very quiet, isn’t it?"
-    },
-    {
-      "anim": "Talk_02",
-      "file": "ch0379_memoriallobby_2_2.ogg",
-      "subtitle": "With the engine off, the armor absorbs the sounds around us.",
+      "file": "ch0317_memoriallobby_1_2.ogg",
+      "subtitle": "I've been looking for you for so long...",
       "append": true
     },
     {
       "anim": "Talk_02",
-      "file": "ch0379_memoriallobby_2_3.ogg",
-      "subtitle": "It’s so quiet you can even hear your breathing and heartbeat…"
+      "file": "ch0317_memoriallobby_2_1.ogg",
+      "subtitle": "And you've been groaning to yourself..."
     },
     {
-      "anim": "Talk_03",
-      "file": "ch0379_memoriallobby_3_1.ogg",
-      "subtitle": "I love this place."
-    },
-    {
-      "anim": "Talk_03",
-      "file": "ch0379_memoriallobby_3_2.ogg",
-      "subtitle": "It feels as if we're the only two people in the world—",
+      "anim": "Talk_02",
+      "file": "ch0317_memoriallobby_2_2.ogg",
+      "subtitle": "Could it be that you're not feeling well...?",
       "append": true
     },
     {
       "anim": "Talk_03",
-      "file": "ch0379_memoriallobby_3_3.ogg",
-      "subtitle": "Ah, haha! It might not be very interesting spending time with an ordinary student like me, though..."
+      "file": "ch0317_memoriallobby_3_1.ogg",
+      "subtitle": "Hmm, a nightmare."
     },
     {
-      "anim": "Talk_04",
-      "file": "ch0379_memoriallobby_4_1.ogg",
-      "subtitle": "Huh? Ah, wait— Um, well…"
-    },
-    {
-      "anim": "Talk_04",
-      "file": "ch0379_memoriallobby_4_2.ogg",
-      "subtitle": "Ahaha… You’re always cheering me up, Sensei.",
+      "anim": "Talk_03",
+      "file": "ch0317_memoriallobby_3_2.ogg",
+      "subtitle": "I'm sure this is your punishment.",
       "append": true
     },
     {
       "anim": "Talk_04",
-      "file": "ch0379_memoriallobby_4_3.ogg",
-      "subtitle": "Oh, huh? It’s getting kind of hot in here! I-I hope the paint dries soon…"
+      "file": "ch0317_memoriallobby_4_1.ogg",
+      "subtitle": "You've been coming to Wildhunt so often..."
     },
     {
-      "anim": "Talk_05",
-      "file": "ch0379_memoriallobby_5_1.ogg",
-      "subtitle": "(Th-the sound of my heart... What if sensei hears it?)"
-    },
-    {
-      "anim": "Talk_05",
-      "file": "ch0379_memoriallobby_5_2.ogg",
-      "subtitle": "(I should’ve played some music or started the engine...)",
+      "anim": "Talk_04",
+      "file": "ch0317_memoriallobby_4_2.ogg",
+      "subtitle": "Yet you've never once called me.",
       "append": true
     },
     {
       "anim": "Talk_05",
-      "file": "ch0379_memoriallobby_5_3.ogg",
-      "subtitle": "(Aww... this is so embarrassing...)"
+      "file": "ch0317_memoriallobby_5_1.ogg",
+      "subtitle": "...Fufu, I'm joking."
+    },
+    {
+      "anim": "Talk_05",
+      "file": "ch0317_memoriallobby_5_2.ogg",
+      "subtitle": "But still, meeting you like this...makes me happy, Sensei.",
+      "append": true
     }
   ]
 }
